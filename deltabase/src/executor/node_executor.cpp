@@ -7,6 +7,7 @@
 #include "exceptions.hpp"
 
 #include <cassert>
+#include <cstring>
 
 #include "../misc/include/convert.hpp"
 #include "../storage/include/storage_service_provider.hpp"
@@ -268,6 +269,303 @@ namespace exq
         }
 
         return output_schema;
+    }
+
+    namespace
+    {
+        DataToken
+        make_integer(int value)
+        {
+            Bytes bytes(sizeof(int));
+            std::memcpy(bytes.data(), &value, sizeof(int));
+            return DataToken(bytes, DataType::INTEGER);
+        }
+
+        DataToken
+        make_real(double value)
+        {
+            Bytes bytes(sizeof(double));
+            std::memcpy(bytes.data(), &value, sizeof(double));
+            return DataToken(bytes, DataType::REAL);
+        }
+
+        DataToken
+        make_null()
+        {
+            return DataToken(Bytes{}, DataType::_NULL);
+        }
+
+        std::string
+        aggregate_name(AggregateKind kind)
+        {
+            switch (kind)
+            {
+            case AggregateKind::COUNT_STAR:
+            case AggregateKind::COUNT:      return "count";
+            case AggregateKind::SUM:        return "sum";
+            case AggregateKind::AVG:        return "avg";
+            case AggregateKind::MIN:        return "min";
+            default:                        return "max";
+            }
+        }
+    }
+
+    AggregateNodeExecutor::AggregateNodeExecutor(
+        const MetaTable& table,
+        std::vector<SelectItem> items,
+        std::vector<std::string> group_by,
+        std::optional<HavingClause> having,
+        ExecutionContext& ctx,
+        std::unique_ptr<INodeExecutor> child
+    )
+        : table_(table), items_(std::move(items)), group_by_(std::move(group_by)),
+          having_(std::move(having)), ctx_(ctx), reservation_(ctx.budget),
+          child_(std::move(child)), executed_(false)
+    {
+    }
+
+    void
+    AggregateNodeExecutor::open()
+    {
+        child_->open();
+        rows_.clear();
+        idx_ = 0;
+        executed_ = false;
+        reservation_.release_all();
+
+        key_indices_.clear();
+        for (const auto& key : group_by_)
+            key_indices_.push_back(table_.get_column_idx(key));
+
+        item_indices_.clear();
+        for (const auto& item : items_)
+        {
+            if (!item.is_aggregate())
+                item_indices_.push_back(table_.get_column_idx(item.column().value));
+            else if (item.aggregate().kind != AggregateKind::COUNT_STAR)
+                item_indices_.push_back(table_.get_column_idx(item.aggregate().column.value));
+            else
+                item_indices_.push_back(-1);
+        }
+
+        having_index_ = -1;
+        if (having_ && having_->aggregate.kind != AggregateKind::COUNT_STAR)
+            having_index_ = table_.get_column_idx(having_->aggregate.column.value);
+
+        item_accs_.assign(items_.size(), Accumulator{});
+        having_acc_ = Accumulator{};
+        last_keys_.clear();
+
+        DataRow row;
+        while (child_->next(row))
+        {
+            if (!last_keys_.empty())
+            {
+                bool same = true;
+                for (size_t k = 0; k < key_indices_.size(); ++k)
+                    if (DataToken::compare_ordered(row.tokens[key_indices_[k]], last_keys_[k]) != 0)
+                        same = false;
+
+                if (!same)
+                {
+                    flush();
+                    item_accs_.assign(items_.size(), Accumulator{});
+                    having_acc_ = Accumulator{};
+                }
+            }
+
+            last_keys_.clear();
+            for (const auto index : key_indices_)
+                last_keys_.push_back(row.tokens[index]);
+
+            for (size_t i = 0; i < items_.size(); i++)
+                if (items_[i].is_aggregate())
+                    feed(item_accs_[i], items_[i].aggregate(), row, item_indices_[i]);
+
+            if (having_)
+                feed(having_acc_, having_->aggregate, row, having_index_);
+
+            executed_ = true;
+        }
+
+        // a scalar aggregate emits its single row even over no input
+        if (executed_ || group_by_.empty())
+            flush();
+    }
+
+    void
+    AggregateNodeExecutor::feed(
+        Accumulator& acc,
+        const types::AggregateCall& call,
+        const types::DataRow& row,
+        int64_t index) const
+    {
+        if (call.kind == AggregateKind::COUNT_STAR)
+        {
+            acc.count++;
+            return;
+        }
+
+        const auto& token = row.tokens[static_cast<size_t>(index)];
+        if (token.type == DataType::_NULL)
+            return;
+
+        acc.count++;
+
+        switch (call.kind)
+        {
+        case AggregateKind::SUM:
+        case AggregateKind::AVG:
+            acc.sum += token.type == DataType::INTEGER ? token.as<int>() : token.as<double>();
+            break;
+
+        case AggregateKind::MIN:
+            if (!acc.seen || DataToken::compare_ordered(token, acc.extreme) < 0)
+                acc.extreme = token;
+            break;
+
+        case AggregateKind::MAX:
+            if (!acc.seen || DataToken::compare_ordered(token, acc.extreme) > 0)
+                acc.extreme = token;
+            break;
+
+        default:
+            break;
+        }
+
+        acc.seen = true;
+    }
+
+    DataToken
+    AggregateNodeExecutor::aggregate_value(
+        const AggregateCall& call,
+        const Accumulator& acc,
+        int64_t index) const
+    {
+        switch (call.kind)
+        {
+        case AggregateKind::COUNT_STAR:
+        case AggregateKind::COUNT:
+            return make_integer(static_cast<int>(acc.count));
+
+        case AggregateKind::AVG:
+            return acc.seen ? make_real(acc.sum / static_cast<double>(acc.count)) : make_null();
+
+        case AggregateKind::SUM:
+            if (!acc.seen)
+                return make_null();
+
+            return table_.get_column(index).type == DataType::INTEGER
+                       ? make_integer(static_cast<int>(acc.sum))
+                       : make_real(acc.sum);
+
+        default:
+            return acc.seen ? acc.extreme : make_null();
+        }
+    }
+
+    bool
+    AggregateNodeExecutor::having_passes() const
+    {
+        const auto value = aggregate_value(having_->aggregate, having_acc_, having_index_);
+        const DataToken literal(having_->literal);
+
+        // the operators carry SQL three-valued logic, so a NULL aggregate drops the group
+        switch (having_->op)
+        {
+        case AstOperator::EQ:
+        case AstOperator::IS:  return value == literal;
+        case AstOperator::NEQ: return value != literal;
+        case AstOperator::LT:  return value < literal;
+        case AstOperator::LTE: return value <= literal;
+        case AstOperator::GR:  return value > literal;
+        case AstOperator::GRE: return value >= literal;
+        default:               return false;
+        }
+    }
+
+    DataRow
+    AggregateNodeExecutor::emit() const
+    {
+        DataRow out;
+        out.tokens.reserve(items_.size());
+
+        for (size_t i = 0; i < items_.size(); ++i)
+        {
+            const auto& item = items_[i];
+
+            if (item.is_aggregate())
+            {
+                out.tokens.push_back(
+                    aggregate_value(item.aggregate(), item_accs_[i], item_indices_[i]));
+                continue;
+            }
+
+            // a bare column is one of the keys, so its value is the group's key value
+            for (size_t k = 0; k < key_indices_.size(); ++k)
+                if (key_indices_[k] == item_indices_[i])
+                {
+                    out.tokens.push_back(last_keys_[k]);
+                    break;
+                }
+        }
+
+        return out;
+    }
+
+    void
+    AggregateNodeExecutor::flush()
+    {
+        if (having_ && !having_passes())
+            return;
+
+        auto row = emit();
+        reservation_.grow(memory_footprint(row));
+        rows_.push_back(std::move(row));
+    }
+
+    bool
+    AggregateNodeExecutor::next(DataRow& out)
+    {
+        if (idx_ >= rows_.size())
+            return false;
+
+        reservation_.shrink(memory_footprint(rows_[idx_]));
+        out = std::move(rows_[idx_++]);
+        return true;
+    }
+
+    void
+    AggregateNodeExecutor::close()
+    {
+        child_->close();
+    }
+
+    OutputSchema
+    AggregateNodeExecutor::output_schema()
+    {
+        OutputSchema schema;
+        schema.reserve(items_.size());
+
+        for (const auto& item : items_)
+        {
+            if (!item.is_aggregate())
+            {
+                const auto& column = table_.get_column(item.column().value);
+                schema.push_back({.name = column.name, .type = column.type});
+                continue;
+            }
+
+            const auto& call = item.aggregate();
+            const auto argument_type = call.kind == AggregateKind::COUNT_STAR
+                                           ? DataType::UNDEFINED
+                                           : table_.get_column(call.column.value).type;
+
+            schema.push_back({.name = aggregate_name(call.kind),
+                              .type = aggregate_result_type(call.kind, argument_type)});
+        }
+
+        return schema;
     }
 
     LimitNodeExecutor::LimitNodeExecutor(
@@ -956,6 +1254,17 @@ namespace exq
                 n.table,
                 n.items,
                 n.fetch,
+                ctx,
+                from_plan(*n.child, ssp, ctx));
+        }
+        case IPlanNode::Type::AGGREGATE:
+        {
+            const auto& n = static_cast<const AggregatePlanNode&>(node);
+            return std::make_unique<AggregateNodeExecutor>(
+                n.table,
+                n.items,
+                n.group_by,
+                n.having,
                 ctx,
                 from_plan(*n.child, ssp, ctx));
         }

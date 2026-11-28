@@ -171,6 +171,81 @@ namespace exq
         output_schema() override;
     };
 
+    class AggregateNodeExecutor final : public INodeExecutor
+    {
+        const types::MetaTable table_;
+        std::vector<types::SelectItem> items_;
+        std::vector<std::string> group_by_;
+        std::optional<types::HavingClause> having_;
+        types::ExecutionContext& ctx_;
+        misc::MemoryReservation reservation_;
+        std::unique_ptr<INodeExecutor> child_;
+
+        std::vector<types::DataRow> rows_;
+        size_t idx_ = 0;
+        bool executed_ = false;
+
+        struct Accumulator
+        {
+            uint64_t count = 0;
+            double sum = 0.0;
+            types::DataToken extreme;
+            bool seen = false;
+        };
+
+        std::vector<int64_t> key_indices_;
+        std::vector<int64_t> item_indices_;
+        std::vector<Accumulator> item_accs_;
+        Accumulator having_acc_;
+        int64_t having_index_ = -1;
+        std::vector<types::DataToken> last_keys_;
+
+        void
+        feed(
+            Accumulator& acc,
+            const types::AggregateCall& call,
+            const types::DataRow& row,
+            int64_t index) const;
+
+        types::DataToken
+        aggregate_value(
+            const types::AggregateCall& call,
+            const Accumulator& acc,
+            int64_t index) const;
+
+        bool
+        having_passes() const;
+
+        types::DataRow
+        emit() const;
+
+        // emits the finished group unless HAVING rejects it
+        void
+        flush();
+
+    public:
+        explicit
+        AggregateNodeExecutor(
+            const types::MetaTable& table,
+            std::vector<types::SelectItem> items,
+            std::vector<std::string> group_by,
+            std::optional<types::HavingClause> having,
+            types::ExecutionContext& ctx,
+            std::unique_ptr<INodeExecutor> child);
+
+        void
+        open() override;
+
+        bool
+        next(types::DataRow& out) override;
+
+        void
+        close() override;
+
+        types::OutputSchema
+        output_schema() override;
+    };
+
     class LimitNodeExecutor final : public INodeExecutor
     {
         const std::optional<uint64_t> limit_;

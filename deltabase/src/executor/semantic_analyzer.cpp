@@ -171,11 +171,6 @@ namespace exq
                     EngineException::Code::TYPE_MISMATCH));
         }
 
-        if (is_grouped)
-            return AnalysisResult(EngineException(
-                "Aggregate functions are not supported yet",
-                EngineException::Code::UNSUPPORTED_STATEMENT));
-
         if (stmt.where.has_value())
         {
             auto where_result = analyze_where(stmt.where.value(), *table);

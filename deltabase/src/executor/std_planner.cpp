@@ -74,6 +74,20 @@ namespace exq
             return estimate_seq_scan_selectivity(table, *order_by_node.child);
         }
 
+        case IPlanNode::Type::AGGREGATE:
+        {
+            const auto& aggregate_node = static_cast<const AggregatePlanNode&>(node);
+            if (table.live_rows == 0)
+                return 0.0;
+
+            // a scalar aggregate yields exactly one row; the number of groups is unknown
+            // without statistics, so a grouped one keeps the child's estimate
+            if (aggregate_node.group_by.empty())
+                return 1.0 / static_cast<double>(table.live_rows);
+
+            return estimate_seq_scan_selectivity(table, *aggregate_node.child);
+        }
+
         case IPlanNode::Type::LIMIT:
         {
             const auto& limit_node = static_cast<const LimitPlanNode&>(node);
@@ -311,7 +325,36 @@ namespace exq
             node = std::move(filter);
         }
 
-        // 3. ORDER BY -- below PROJECT, so a key need not be in the select list
+        bool is_grouped = !stmt.group_by.empty();
+        for (const auto& item : stmt.columns)
+            if (item.is_aggregate())
+                is_grouped = true;
+
+        // 3. GROUP BY -- the grouping walks sorted input, so the keys are sorted first
+        if (!stmt.group_by.empty())
+        {
+            std::vector<OrderByItem> keys;
+            for (const auto& key : stmt.group_by)
+                keys.push_back(OrderByItem{key, false});
+
+            node = std::make_unique<OrderByPlanNode>(*table, keys, std::nullopt, std::move(node));
+        }
+
+        if (is_grouped)
+        {
+            std::vector<std::string> keys;
+            for (const auto& key : stmt.group_by)
+                keys.push_back(key.value);
+
+            node = std::make_unique<AggregatePlanNode>(
+                *table,
+                stmt.columns,
+                keys,
+                stmt.having,
+                std::move(node));
+        }
+
+        // 4. ORDER BY -- below PROJECT, so a key need not be in the select list
         if (!stmt.order_by.empty())
         {
             auto order_by = std::make_unique<OrderByPlanNode>(
@@ -323,26 +366,22 @@ namespace exq
             node = std::move(order_by);
         }
 
-        std::vector<std::string> cols;
+        if (!is_grouped)
+        {
+            std::vector<std::string> cols;
 
-        // 4. PROJECT
-        if (!stmt.columns.empty())
-            for (const auto& item : stmt.columns)
-                cols.push_back(item.column().value);
+            if (!stmt.columns.empty())
+                for (const auto& item : stmt.columns)
+                    cols.push_back(item.column().value);
+            else
+                for (const auto& col : table->columns)
+                    if (!col.is_dropped)
+                        cols.push_back(col.name);
 
-        else if (stmt.columns.empty())
-            for (const auto& col : table->columns)
-                if (!col.is_dropped)
-                    cols.push_back(col.name);
+            node = std::make_unique<ProjectPlanNode>(*table, cols, std::move(node));
+        }
 
-        auto project = std::make_unique<ProjectPlanNode>(
-            *table,
-            cols,
-            std::move(node));
-
-        node = std::move(project);
-
-        // 5. LIMIT / OFFSET -- one node, so OFFSET always applies before LIMIT
+        // 6. LIMIT / OFFSET -- one node, so OFFSET always applies before LIMIT
         if (stmt.limit || stmt.offset)
         {
             auto limit = std::make_unique<LimitPlanNode>(

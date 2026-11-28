@@ -59,13 +59,17 @@ Therefore:
   `Project` is placed above it**;
 - `ORDER BY` over an aggregate query is **rejected in v1**. Supporting it means teaching the
   sort to address output positions instead of table columns, which is a separate change;
-- `LIMIT` / `OFFSET` work unchanged — the limit node resolves no names.
+- `LIMIT` / `OFFSET` work unchanged — the limit node resolves no names;
+- `HAVING` cannot be a filter node above the aggregate either, for the same reason:
+  `FilterNodeExecutor` evaluates its predicate through `Evaluator`, which resolves
+  identifiers against `MetaTable`. The aggregate node handles `HAVING` itself, being the
+  only node that knows which output position holds which aggregate.
 
 v1 pipelines:
 
 ```
 no GROUP BY:   Scan → Filter → ScalarAggregate → Limit
-with GROUP BY: Scan → Filter → Sort(keys) → GroupAggregate → Filter(HAVING) → Limit
+with GROUP BY: Scan → Filter → Sort(keys) → GroupAggregate → Limit
 ```
 
 ### D4 — NULL and empty-input rules are part of the specification
@@ -171,7 +175,9 @@ Then the rules from D5 and D3:
 - every bare column in the select list appears in `GROUP BY`, otherwise reject;
 - each `GROUP BY` column exists;
 - `ORDER BY` together with aggregates is rejected with "not supported yet";
-- `HAVING` without any aggregate in the query is rejected.
+- `HAVING` requires the query to be grouped: aggregates in the select list **or** a
+  non-empty `GROUP BY`. `select name from t group by name having count(*) > 5` is valid,
+  so testing for aggregates alone rejects a legal query.
 
 ---
 
@@ -185,11 +191,16 @@ Add `AGGREGATE` to `IPlanNode::Type` and
 struct AggregatePlanNode final : UnaryPlanNode
 {
     MetaTable table;                      // to resolve argument and key columns
-    std::vector<AggregateCall> aggregates;
+    std::vector<SelectItem> items;        // the select list, in the order written
     std::vector<std::string> group_by;    // empty for a scalar aggregate
+    std::optional<HavingClause> having;
     ...
 };
 ```
+
+The node carries the whole select list rather than the aggregates alone: the list may
+interleave keys and aggregates — `select name, count(*), city` — and separating them would
+lose the output column order.
 
 ### 3.2 `executor/std_planner.cpp` — `plan(SelectStmt&)`
 
@@ -199,7 +210,7 @@ Between the `WHERE` step and the `PROJECT` step:
   `fetch` empty — a bound would cut groups off);
 - build the `AggregatePlanNode`;
 - **skip the `PROJECT` step entirely** when the query has aggregates (D3);
-- `HAVING` becomes a filter above the aggregate;
+- `HAVING` is carried by the aggregate node, not placed above it (D3);
 - `LIMIT` / `OFFSET` as they are now.
 
 `estimate_seq_scan_selectivity` needs an `AGGREGATE` case. Cardinality drops to the number

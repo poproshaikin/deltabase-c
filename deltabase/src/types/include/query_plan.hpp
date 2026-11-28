@@ -37,7 +37,8 @@ namespace types
             DROP_INDEX,
             DROP_TABLE,
             ALTER_TABLE,
-            VIRTUAL_TABLE
+            VIRTUAL_TABLE,
+            AGGREGATE
         };
 
         virtual constexpr Type
@@ -228,6 +229,32 @@ namespace types
         type() const override
         {
             return Type::PROJECT;
+        }
+    };
+
+    struct AggregatePlanNode final : UnaryPlanNode
+    {
+        MetaTable table;
+        std::vector<SelectItem> items;
+        std::vector<std::string> group_by;
+        std::optional<HavingClause> having;
+
+        explicit
+        AggregatePlanNode(
+            const MetaTable& table,
+            const std::vector<SelectItem>& items,
+            const std::vector<std::string>& group_by,
+            const std::optional<HavingClause>& having,
+            std::unique_ptr<IPlanNode> child)
+            : UnaryPlanNode(std::move(child)), table(table), items(items), group_by(group_by),
+              having(having)
+        {
+        }
+
+        constexpr Type
+        type() const override
+        {
+            return Type::AGGREGATE;
         }
     };
 
