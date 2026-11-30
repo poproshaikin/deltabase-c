@@ -4,6 +4,8 @@
 
 #include "include/data_token.hpp"
 
+#include "../misc/include/exceptions.hpp"
+
 #include <cstring>
 #include <stdexcept>
 #include <unordered_map>
@@ -132,7 +134,26 @@ namespace types
         {
         case SqlLiteral::INTEGER:
         {
-            int temp = std::stoi(sql_token.value);
+            int temp;
+            try
+            {
+                temp = std::stoi(sql_token.value);
+            }
+            catch (const std::out_of_range&)
+            {
+                throw EngineException(
+                    "Integer literal '" + sql_token.value + "' does not fit in INTEGER",
+                    EngineException::Code::TYPE_MISMATCH
+                );
+            }
+            catch (const std::invalid_argument&)
+            {
+                throw EngineException(
+                    "'" + sql_token.value + "' is not a valid integer literal",
+                    EngineException::Code::TYPE_MISMATCH
+                );
+            }
+
             bytes.resize(sizeof(int));
             std::memcpy(bytes.data(), &temp, sizeof(int));
             type = DataType::INTEGER;
@@ -140,7 +161,26 @@ namespace types
         }
         case SqlLiteral::REAL:
         {
-            double temp = std::stod(sql_token.value);
+            double temp;
+            try
+            {
+                temp = std::stod(sql_token.value);
+            }
+            catch (const std::out_of_range&)
+            {
+                throw EngineException(
+                    "Real literal '" + sql_token.value + "' does not fit in REAL",
+                    EngineException::Code::TYPE_MISMATCH
+                );
+            }
+            catch (const std::invalid_argument&)
+            {
+                throw EngineException(
+                    "'" + sql_token.value + "' is not a valid real literal",
+                    EngineException::Code::TYPE_MISMATCH
+                );
+            }
+
             bytes.resize(sizeof(double));
             std::memcpy(bytes.data(), &temp, sizeof(double));
             type = DataType::REAL;

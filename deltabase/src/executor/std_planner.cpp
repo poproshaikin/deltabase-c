@@ -4,6 +4,7 @@
 
 #include "include/std_planner.hpp"
 #include "../../storage/include/storage_service_provider.hpp"
+#include "../misc/include/exceptions.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -246,12 +247,15 @@ namespace exq
         if (is_null_predicate(*condition))
             return best;
 
+        if (condition->left->type != AstNodeType::IDENTIFIER &&
+            condition->left->type != AstNodeType::COLUMN_IDENTIFIER)
+            throw EngineException(
+                "The left side of a condition must be a column",
+                EngineException::Code::UNSUPPORTED_STATEMENT
+            );
+
         for (const auto& idx : table.indexes)
         {
-            // TODO
-            if (condition->left->type != AstNodeType::IDENTIFIER)
-                throw std::runtime_error("choose_scan_type: left token must be column identifier");
-
             auto& column = table.get_column(std::get<SqlToken>(condition->left->value).value);
             if (idx.column_id != column.id)
                 continue;

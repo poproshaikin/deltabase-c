@@ -228,7 +228,12 @@ namespace exq
         for (const auto& column : columns_)
         {
             int64_t idx = table_.get_column_idx(column);
-            assert(idx >= 0);
+            if (idx < 0)
+                throw EngineException(
+                    "Column '" + column + "' doesn't exist",
+                    EngineException::Code::COLUMN_NOT_EXISTS
+                );
+
             indices.push_back(idx);
         }
 

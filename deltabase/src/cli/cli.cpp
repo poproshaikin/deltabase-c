@@ -66,6 +66,13 @@ namespace cli
             std::cerr << "ERR: " << static_cast<int>(e.code()) << std::endl;
             std::cerr << "MSG: " << e.what() << std::endl;
         }
+        catch (const std::exception& e)
+        {
+            // anything that escapes the engine's error codes would otherwise
+            // terminate the process from here
+            std::cerr << "ERR: internal" << std::endl;
+            std::cerr << "MSG: " << e.what() << std::endl;
+        }
     }
 
     void

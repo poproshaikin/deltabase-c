@@ -68,7 +68,7 @@ the code but not yet exercised by a probe or a test.
 | LIM-034 | Rejected | SYNTAX_ERROR | `LIKE`, `IN`, `BETWEEN`, `EXISTS` |
 | LIM-035 | Rejected | SYNTAX_ERROR | Arithmetic in any expression. `+ - * /` are lexed but no evaluator handles them |
 | LIM-036 | Guaranteed | — | A comparison may be column-to-literal, column-to-column, or literal-to-literal |
-| LIM-037 | **Undefined** | — | A comparison whose left side is not a column identifier reaches `choose_scan_type` and throws a plain `std::runtime_error`, i.e. it fails outside the engine's error-code contract |
+| LIM-037 | Rejected | UNSUPPORTED_STATEMENT | A comparison whose left side is not a column is refused. The check runs before index selection, so the outcome does not depend on whether the table has an index |
 | LIM-038 | Guaranteed | — | A comparison between incomparable types (e.g. `TEXT` with `INTEGER`) yields false rather than an error |
 
 ## Types and NULL
@@ -77,7 +77,7 @@ the code but not yet exercised by a probe or a test.
 |---|---|---|---|
 | LIM-039 | Guaranteed | — | Four data types: `INTEGER`, `REAL`, `BOOL`, `TEXT`. No `DATE`, `TIME`, `DECIMAL`, `BLOB`, `UUID`, arrays or user types |
 | LIM-040 | Bounded | — | `INTEGER` is 32-bit signed: it is stored as a C `int`, not as 64-bit. Values are limited to ±2 147 483 647 |
-| LIM-041 | **Undefined** | — | An integer literal outside the 32-bit range throws `std::out_of_range` from `std::stoi` inside token conversion. The server catches it as a generic error; the CLI does not catch it and the process aborts with a core dump. Confirmed: `insert … values (7, 'big', 3000000000)` |
+| LIM-041 | Rejected | TYPE_MISMATCH | A numeric literal that does not fit its type is refused. `std::stoi`/`std::stod` are wrapped, so an out-of-range or malformed literal no longer escapes as `std::out_of_range` |
 | LIM-042 | Bounded | — | `SUM` over an `INTEGER` column accumulates in a `double` and is narrowed back to 32-bit `int` on output, so a total above the 32-bit range is silently wrong |
 | LIM-043 | Guaranteed | — | `REAL` is an IEEE-754 double |
 | LIM-044 | Rejected | SYNTAX_ERROR | Numeric literals have no exponent form (`1e5`), no sign and no hex form |
@@ -132,13 +132,14 @@ the code but not yet exercised by a probe or a test.
 | ID | Status | Error code | Statement |
 |---|---|---|---|
 | LIM-080 | Guaranteed | — | `CREATE INDEX` / `DROP INDEX` build and drop a B+ tree over one column, with 64 keys per leaf and per internal node |
-| LIM-081 | Guaranteed | — | An index is used only for an equality predicate on its own column; every other operator walks the whole leaf chain and filters, which is correct but gives no benefit over a sequential scan |
+| LIM-081 | **Undefined** | — | The equality fast path in `DQLService::index_scan` requires the left node to be `COLUMN_IDENTIFIER`, but a `WHERE` expression always carries `IDENTIFIER` (only `UPDATE ... SET` is rewritten, in `semantic_analyzer.cpp:713`). The fast path is therefore dead code and **every** index scan walks the whole leaf chain |
 | LIM-082 | **Undefined** | — | `IndexBPlusTree::find` returns at most **one** `RowPtr`, so an index can never report more than one matching row. Today the cost model assigns selectivity 1.0 to a non-unique index, which makes it unreachable for equality; if that constant changed, equality through a non-unique index would silently drop rows |
-| LIM-083 | **Undefined** | — | The B+ tree has `insert` and `find` but **no delete**. Index entries are never removed, so the tree grows monotonically and a lookup relies on the `OBSOLETE` row flag to filter dead rows out after the fact |
+| LIM-083 | **Undefined** | — | The B+ tree has `insert` and `find` but **no delete**. Index entries are never removed, so the tree grows monotonically and a lookup relies on the `OBSOLETE` row flag to filter dead rows out after the fact. Confirmed by `index_dump`: after deleting and re-inserting the same primary key, the unique index holds two entries for that key |
 | LIM-084 | **Undefined** | — | The leaf-chain walk in `DQLService::index_scan` keeps a page pointer across `pager.get_page()` calls, which is the same pointer-lifetime hazard as LIM-098 |
 | LIM-085 | Rejected | UNSUPPORTED_STATEMENT | No multi-column, partial, expression, covering, descending or hash indexes; no index-only scans |
 | LIM-086 | Bounded | — | An index page is 4 KiB (`MAX_IP_SIZE`) |
 | LIM-087 | **Undefined** | — | An index scan materialises its full result in memory before the first row is returned, so it is not a cursor and `LIMIT` cannot stop it early |
+| LIM-171 | **Undefined** | — | Once an index grows past a single leaf, `BPIndexPager` hands out a **duplicate page id** and the leaf chain becomes cyclic, so the leaf walk in `index_scan` never terminates: the query hangs forever while holding the database lock, which blocks every other session. Confirmed on a 207-row table, `index_dump` showing two pages with `id=1` and the chain `1 → 6 → 5 → 4 → 3 → 1`. Combined with LIM-081 this means any `WHERE` on an indexed column of a table with more than one leaf hangs |
 
 ## Query planning and execution
 
@@ -153,7 +154,7 @@ the code but not yet exercised by a probe or a test.
 | LIM-094 | **Undefined** | — | The planner's selectivity estimates are three hard-coded constants -- 0.1 for equality on a unique index, 0.3 for a range, 1.0 otherwise -- with no statistics behind them, so plan choice on real data is guesswork |
 | LIM-095 | **Undefined** | — | `total_rows` never decreases, because deleted rows are only flagged. Cost estimates therefore drift further from reality the more a table is rewritten |
 | LIM-096 | Guaranteed | — | A sequential scan streams to the client when the estimate reaches 2048 rows, and is materialised below that |
-| LIM-097 | **Undefined** | — | `ProjectionNodeExecutor::open` asserts that each projected column resolves. The assert disappears under `NDEBUG`, leaving an out-of-range index instead of a diagnostic |
+| LIM-097 | Guaranteed | COLUMN_NOT_EXISTS | `ProjectionNodeExecutor::open` raises on a column it cannot resolve instead of asserting, so the check survives an `NDEBUG` build. Unreachable through SQL today, since the analyzer rejects unknown columns first |
 | LIM-098 | **Undefined** | — | Projection sorts its column indices, so the output column order is the table's, not the one written in the `SELECT` list |
 
 ## Memory
@@ -245,7 +246,7 @@ the code but not yet exercised by a probe or a test.
 | ID | Status | Error code | Statement |
 |---|---|---|---|
 | LIM-148 | Guaranteed | — | The CLI reads one statement per line through linenoise, with `.c <db>` to connect and `.q` to quit |
-| LIM-149 | **Undefined** | — | The CLI catches only `EngineException` around a query, so any other exception terminates the process. This is how LIM-041 turns into a core dump |
+| LIM-149 | Guaranteed | — | The CLI catches `EngineException` and, separately, any other `std::exception`, so an error that escapes the engine's codes is reported as `ERR: internal` instead of terminating the process |
 | LIM-150 | Guaranteed | — | Dump tools exist for each on-disk structure: `wal_dump`, `dp_dump`, `mt_dump`, `index_dump` |
 | LIM-151 | Rejected | — | No `\d`-style introspection commands, no output formats other than the ASCII table, no script files, no transcript |
 
@@ -282,33 +283,30 @@ These rows exist so that every error code the engine can raise is accounted for.
 | LIM-166 | Guaranteed | REF_TABLE_NOT_EXISTS, REF_COLUMN_NOT_EXISTS | A foreign key must name an existing table and column |
 | LIM-167 | Guaranteed | REF_COLUMN_TYPE_MISMATCH | A foreign key's two columns must have the same type; there is no coercion across a reference |
 | LIM-168 | Guaranteed | REF_COLUMN_NOT_UNIQUE | A foreign key may only reference a unique column |
-| LIM-169 | **Undefined** | REF_COLUMN_NOT_NULL | A referencing column declared `NOT NULL` is refused at `CREATE TABLE` time. The restriction looks inverted -- SQL allows a mandatory foreign key -- but it is what the analyzer enforces |
+| LIM-169 | Guaranteed | REF_COLUMN_NOT_NULL | `ON DELETE SET NULL` is refused when the referencing column is `NOT NULL`, since the action could not be carried out. `ON DELETE` supports `CASCADE`, `RESTRICT` and `SET NULL` |
 | LIM-170 | Guaranteed | — | Validation runs fully before planning: an invalid statement touches no data and writes no WAL record |
 
 ---
 
 ## How to read the Undefined rows
 
-There are twenty-six of them, in five groups. The groups matter more than the
+There are twenty-three of them, in four groups. The groups matter more than the
 individual rows, because each group has one kind of fix.
 
-1. **Loud but unnamed failures** -- LIM-037, LIM-041, LIM-149. A real error escapes the engine's error-code contract and
-   surfaces as a plain C++ exception or a crash. The fix is to give it a code,
-   which also makes it testable. LIM-041 is the worst of the table: an integer
-   literal above 2^31 aborts the CLI process.
-2. **Silent wrong answers** -- LIM-049, LIM-050, LIM-055, LIM-098, LIM-169. The
-   engine answers and the answer deviates from SQL. These need a decision first
-   (match the standard, or declare a dialect), then a test either way.
-3. **Unenforced invariants** -- LIM-084, LIM-097, LIM-107, LIM-121, LIM-130. The
-   code is correct today only because no caller currently does the wrong thing.
-   Pinning buffer-pool pages (LIM-107) has the widest reach.
+1. **Silent wrong answers** -- LIM-049, LIM-050, LIM-055, LIM-098. The engine
+   answers and the answer deviates from SQL. These need a decision first (match
+   the standard, or declare a dialect), then a test either way.
+2. **Unenforced invariants** -- LIM-084, LIM-107, LIM-121, LIM-130. The code is
+   correct today only because no caller currently does the wrong thing. Pinning
+   buffer-pool pages (LIM-107) has the widest reach.
+3. **Broken mechanisms** -- LIM-081, LIM-171. Not a missing feature: code that
+   exists and does the wrong thing. LIM-171 is the most severe row in the table,
+   because the query never returns and the database lock is never released.
 4. **Structural gaps** -- LIM-082, LIM-083, LIM-087, LIM-094, LIM-095, LIM-101,
-   LIM-103, LIM-109, LIM-110, LIM-135. A mechanism is missing rather than
-   broken: index delete, an index cursor, statistics, spilling, space
-   reclamation, WAL cache trimming, page checksums.
-5. **Deliberate omissions that are still risks** -- LIM-143, LIM-152, LIM-157.
-   No authentication, no runtime configuration, little-endian-only format. They
-   are cheap to state and expensive to discover later.
+   LIM-103, LIM-109, LIM-110, LIM-135, LIM-143, LIM-152, LIM-157. A mechanism is
+   missing rather than broken: index delete, an index cursor, statistics,
+   spilling, space reclamation, WAL cache trimming, page checksums,
+   authentication, runtime configuration, endianness independence.
 
 ## Keeping this file honest
 
