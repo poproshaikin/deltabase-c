@@ -139,7 +139,8 @@ the code but not yet exercised by a probe or a test.
 | LIM-085 | Rejected | UNSUPPORTED_STATEMENT | No multi-column, partial, expression, covering, descending or hash indexes; no index-only scans |
 | LIM-086 | Bounded | — | An index page is 4 KiB (`MAX_IP_SIZE`) |
 | LIM-087 | **Undefined** | — | An index scan materialises its full result in memory before the first row is returned, so it is not a cursor and `LIMIT` cannot stop it early |
-| LIM-171 | **Undefined** | — | Once an index grows past a single leaf, `BPIndexPager` hands out a **duplicate page id** and the leaf chain becomes cyclic, so the leaf walk in `index_scan` never terminates: the query hangs forever while holding the database lock, which blocks every other session. Confirmed on a 207-row table, `index_dump` showing two pages with `id=1` and the chain `1 → 6 → 5 → 4 → 3 → 1`. Combined with LIM-081 this means any `WHERE` on an indexed column of a table with more than one leaf hangs |
+| LIM-171 | Guaranteed | GENERIC | Index page ids are unique within an index file. `last_page` is part of the on-disk format, so the allocator survives a reload; `create_page` refuses an id that already exists; and the leaf walk in `index_scan` tracks visited pages and refuses a cyclic chain rather than spinning forever while holding the database lock |
+| LIM-172 | Bounded | — | No on-disk structure carries a format version. A format change makes existing files unreadable, which surfaces as a deserialization failure on attach rather than as misread data |
 
 ## Query planning and execution
 
@@ -290,7 +291,7 @@ These rows exist so that every error code the engine can raise is accounted for.
 
 ## How to read the Undefined rows
 
-There are twenty-three of them, in four groups. The groups matter more than the
+There are twenty-two of them, in four groups. The groups matter more than the
 individual rows, because each group has one kind of fix.
 
 1. **Silent wrong answers** -- LIM-049, LIM-050, LIM-055, LIM-098. The engine
@@ -299,9 +300,9 @@ individual rows, because each group has one kind of fix.
 2. **Unenforced invariants** -- LIM-084, LIM-107, LIM-121, LIM-130. The code is
    correct today only because no caller currently does the wrong thing. Pinning
    buffer-pool pages (LIM-107) has the widest reach.
-3. **Broken mechanisms** -- LIM-081, LIM-171. Not a missing feature: code that
-   exists and does the wrong thing. LIM-171 is the most severe row in the table,
-   because the query never returns and the database lock is never released.
+3. **Broken mechanisms** -- LIM-081. Not a missing feature: code that exists
+   and does the wrong thing. The equality fast path never runs, so every index
+   scan walks the whole leaf chain.
 4. **Structural gaps** -- LIM-082, LIM-083, LIM-087, LIM-094, LIM-095, LIM-101,
    LIM-103, LIM-109, LIM-110, LIM-135, LIM-143, LIM-152, LIM-157. A mechanism is
    missing rather than broken: index delete, an index cursor, statistics,

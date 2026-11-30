@@ -3,6 +3,9 @@
 //
 
 #include "BP_index_pager.hpp"
+
+#include "../misc/include/exceptions.hpp"
+
 namespace storage
 {
     using namespace types;
@@ -65,6 +68,14 @@ namespace storage
 
         IndexPage page;
         page.id = ++file->last_page;
+
+        if (get_page(page.id) != nullptr)
+            throw EngineException(
+                "BPIndexPager::create_page: page id " + std::to_string(page.id) +
+                " already exists in the index file",
+                EngineException::Code::GENERIC
+            );
+
         page.is_leaf = is_leaf;
         page.parent = parent;
         page.index_id = index_id_;

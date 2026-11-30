@@ -8,8 +8,10 @@
 #include "index_bplus_tree.hpp"
 #include "../misc/include/utils.hpp"
 #include "../misc/include/convert.hpp"
+#include "../misc/include/exceptions.hpp"
 
 #include <stdexcept>
+#include <unordered_set>
 
 namespace storage
 {
@@ -218,8 +220,16 @@ namespace storage
                 throw std::runtime_error("DqlService::index_scan: broken index tree");
         }
 
+        std::unordered_set<IndexPageId> visited;
+
         while (page)
         {
+            if (!visited.insert(page->id).second)
+                throw EngineException(
+                    "DqlService::index_scan: cyclic leaf chain in the index",
+                    EngineException::Code::GENERIC
+                );
+
             const auto& leaf = std::get<LeafIndexNode>(page->data);
             for (const auto& row_ptr : leaf.rows)
                 append_row_by_ptr(row_ptr);
