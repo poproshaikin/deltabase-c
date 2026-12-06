@@ -41,7 +41,7 @@ the code but not yet exercised by a probe or a test.
 | LIM-012 | Rejected | SYNTAX_ERROR | Views, triggers, stored procedures, window functions, `CASE`, scalar functions |
 | LIM-013 | Rejected | SYNTAX_ERROR | Prepared statements and parameter placeholders; every value is an inline literal |
 | LIM-014 | Guaranteed | — | `SELECT` list is either `*` or a list of columns and aggregate calls; `*` may not be mixed with named items |
-| LIM-015 | Rejected | SYNTAX_ERROR | `INSERT ... VALUES` accepts exactly one row tuple; multi-row `VALUES (…), (…)` is refused |
+| LIM-015 | Guaranteed | COLUMN_COUNT_MISMATCH | `INSERT ... VALUES` accepts any number of row tuples. Every tuple must have the same arity as the column list, checked before execution, so a bad tuple inserts nothing at all |
 | LIM-016 | Guaranteed | — | `UPDATE` and `DELETE` without `WHERE` affect every live row |
 | LIM-017 | Guaranteed | — | `ORDER BY` supports several keys, each `ASC` (default) or `DESC` |
 | LIM-018 | Rejected | SYNTAX_ERROR | `ORDER BY` by ordinal (`ORDER BY 1`) or by an expression; keys must be column identifiers |
@@ -62,10 +62,11 @@ the code but not yet exercised by a probe or a test.
 | ID | Status | Error code | Statement |
 |---|---|---|---|
 | LIM-030 | Guaranteed | — | `WHERE` supports `==`, `!=`, `<`, `<=`, `>`, `>=`, `IS`, `AND`, `OR` and parentheses |
-| LIM-031 | Rejected | INVALID_COMPARISON | `=` is **assignment**, not equality: it is legal only in `UPDATE ... SET`. `WHERE x = 5` is refused and equality must be written `==`. This is a deliberate deviation from SQL |
+| LIM-031 | Guaranteed | — | `=` and `==` both mean equality in `WHERE` and `HAVING`; the parser rewrites assignment to equality there. `=` keeps its assignment meaning in `UPDATE ... SET`, where `==` is refused |
 | LIM-032 | Rejected | UNEXPECTED_TOKEN | `NOT` in `WHERE`. The parser has a branch for it, but the lexer classifies `not` as a keyword, so the branch is unreachable |
 | LIM-033 | Rejected | UNEXPECTED_TOKEN | Negative literals (`WHERE x == -5`); `-` is lexed as an operator and no unary minus exists |
 | LIM-034 | Rejected | SYNTAX_ERROR | `LIKE`, `IN`, `BETWEEN`, `EXISTS` |
+| LIM-173 | Rejected | INVALID_COMPARISON | `IS` may only be compared against `NULL`. The analyzer also keeps a guard against an assignment reaching a `WHERE` clause, which the parser no longer produces (LIM-031) |
 | LIM-035 | Rejected | SYNTAX_ERROR | Arithmetic in any expression. `+ - * /` are lexed but no evaluator handles them |
 | LIM-036 | Guaranteed | — | A comparison may be column-to-literal, column-to-column, or literal-to-literal |
 | LIM-037 | Rejected | UNSUPPORTED_STATEMENT | A comparison whose left side is not a column is refused. The check runs before index selection, so the outcome does not depend on whether the table has an index |
@@ -78,9 +79,9 @@ the code but not yet exercised by a probe or a test.
 | LIM-039 | Guaranteed | — | Four data types: `INTEGER`, `REAL`, `BOOL`, `TEXT`. No `DATE`, `TIME`, `DECIMAL`, `BLOB`, `UUID`, arrays or user types |
 | LIM-040 | Bounded | — | `INTEGER` is 32-bit signed: it is stored as a C `int`, not as 64-bit. Values are limited to ±2 147 483 647 |
 | LIM-041 | Rejected | TYPE_MISMATCH | A numeric literal that does not fit its type is refused. `std::stoi`/`std::stod` are wrapped, so an out-of-range or malformed literal no longer escapes as `std::out_of_range` |
-| LIM-042 | Bounded | — | `SUM` over an `INTEGER` column accumulates in a `double` and is narrowed back to 32-bit `int` on output, so a total above the 32-bit range is silently wrong |
+| LIM-042 | Bounded | TYPE_MISMATCH | `SUM` over an `INTEGER` column accumulates in a `double`; a total outside the 32-bit range is refused instead of being narrowed silently. `SUM` over `REAL` and `AVG` are unaffected |
 | LIM-043 | Guaranteed | — | `REAL` is an IEEE-754 double |
-| LIM-044 | Rejected | SYNTAX_ERROR | Numeric literals have no exponent form (`1e5`), no sign and no hex form |
+| LIM-044 | Guaranteed | — | Numeric literals accept an exponent (`1e3`, `2.5e-2`), which makes the literal `REAL`. There is no hex form, and a leading sign is not part of a literal (LIM-033) |
 | LIM-045 | Guaranteed | — | Implicit coercion exists only between `INTEGER` and `REAL`, widening to `REAL`. Every other mixed pair is incomparable |
 | LIM-046 | Guaranteed | — | Two different notions of comparison coexist by design: `WHERE` uses `DataToken::compare`, while sorting and index keys use `compare_ordered`, which gives `NULL` a rank -- last in `ASC`, first in `DESC` -- so that the comparator is a strict weak ordering and `std::sort` is not undefined |
 | LIM-047 | Guaranteed | — | `NULL` propagates through aggregates per the standard: `COUNT(*)` counts rows, `COUNT(col)` counts non-null values, `SUM`/`MIN`/`MAX` over no non-null input yield `NULL`, `AVG` is always `REAL` |
@@ -91,8 +92,8 @@ the code but not yet exercised by a probe or a test.
 | LIM-052 | Rejected | — | No collations, no case-insensitive comparison, no `UPPER`/`LOWER`, no locale awareness |
 | LIM-053 | Guaranteed | — | `BOOL` literals are `true`/`false`; the string `'1'` also converts to true |
 | LIM-054 | Guaranteed | — | Bare identifiers are folded to lower case, so unquoted names are case-insensitive |
-| LIM-055 | **Undefined** | — | A double-quoted identifier keeps its case while a bare one does not, so `"Name"` and `name` are different names and the quoted form usually fails with COLUMN_NOT_EXISTS. The two spellings should agree on one rule |
-| LIM-056 | Bounded | GENERIC | A string literal is delimited by single quotes with **no escape mechanism**: the first `'` ends it, so a literal cannot contain a quote. An unterminated literal throws a plain `std::runtime_error` |
+| LIM-055 | Guaranteed | — | A double-quoted identifier is folded to lower case exactly like a bare one, so `"Name"` and `name` are the same name |
+| LIM-056 | Guaranteed | SYNTAX_ERROR | A string literal is delimited by single quotes and an embedded quote is written doubled (`'it''s'`). An unterminated literal is a syntax error, not a bare `std::runtime_error`. There are no backslash escapes |
 
 ## Catalog and DDL
 
@@ -100,8 +101,8 @@ the code but not yet exercised by a probe or a test.
 |---|---|---|---|
 | LIM-057 | Guaranteed | — | `CREATE DATABASE` creates the directory layout and its own metadata; it runs on a detached provider with no catalog |
 | LIM-058 | Rejected | UNSUPPORTED_STATEMENT | `DROP DATABASE`, `ALTER DATABASE` |
-| LIM-059 | Guaranteed | — | `CREATE SCHEMA`; the default schema is `common` |
-| LIM-060 | Rejected | UNSUPPORTED_STATEMENT | `DROP SCHEMA`, `ALTER SCHEMA` |
+| LIM-059 | Guaranteed | — | `CREATE SCHEMA`; the default schema is `common`. `CREATE DATABASE` plans and executes the implicit `common` schema the same way |
+| LIM-060 | Guaranteed | SCHEMA_NOT_EMPTY | `DROP SCHEMA` is supported and refuses a schema that still has tables; there is no `CASCADE` form and no `ALTER SCHEMA` |
 | LIM-061 | Guaranteed | SCHEMA_NOT_EXISTS, TABLE_EXISTS, TABLE_NOT_EXISTS, COLUMN_EXISTS, COLUMN_NOT_EXISTS | Object existence is validated before execution and reported with a dedicated code |
 | LIM-062 | Guaranteed | — | `ALTER TABLE` supports `ADD COLUMN`, `RENAME TO` (the table) and `DROP COLUMN`; several operations may appear in one statement |
 | LIM-063 | Rejected | UNSUPPORTED_STATEMENT | `ALTER COLUMN`: changing a type, renaming a column, adding or dropping a constraint after creation |
@@ -156,7 +157,7 @@ the code but not yet exercised by a probe or a test.
 | LIM-095 | **Undefined** | — | `total_rows` never decreases, because deleted rows are only flagged. Cost estimates therefore drift further from reality the more a table is rewritten |
 | LIM-096 | Guaranteed | — | A sequential scan streams to the client when the estimate reaches 2048 rows, and is materialised below that |
 | LIM-097 | Guaranteed | COLUMN_NOT_EXISTS | `ProjectionNodeExecutor::open` raises on a column it cannot resolve instead of asserting, so the check survives an `NDEBUG` build. Unreachable through SQL today, since the analyzer rejects unknown columns first |
-| LIM-098 | **Undefined** | — | Projection sorts its column indices, so the output column order is the table's, not the one written in the `SELECT` list |
+| LIM-098 | Guaranteed | — | Projection preserves the order of the select list, so `select b, a` returns `b` first |
 
 ## Memory
 
@@ -177,6 +178,7 @@ the code but not yet exercised by a probe or a test.
 | LIM-106 | Guaranteed | — | A page holds its rows deserialised in memory, as a `std::vector<DataRow>` |
 | LIM-107 | **Undefined** | — | A pointer returned by the buffer pool stays valid only until the next page load; the invariant is not enforced because pages are not pinned. The id-based `get_table_page_ids` API makes the correct usage possible but nothing prevents the wrong one |
 | LIM-108 | Bounded | — | The page cache holds 10 000 pages by default (`page_cache_size`), evicted LRU |
+| LIM-176 | **Undefined** | — | `DROP TABLE` and `DROP SCHEMA` never delete the table's/schema's files from disk on a live run -- only `catalog_.delete_*` (in-memory) runs, plus the WAL record. The physical directory (`io_.delete_mt`/`delete_ms`) is only removed if the process later crashes and recovery replays that `DELETE_TABLE`/`DELETE_SCHEMA` record. Confirmed: dropping a table on a running process leaves its data directory on disk permanently |
 | LIM-109 | **Undefined** | — | `DELETE` only sets an `OBSOLETE` flag. Space is never reclaimed, dead rows stay on the page forever and there is no compaction, so a table that is rewritten repeatedly grows without bound |
 | LIM-110 | **Undefined** | — | Data pages and index pages carry **no checksum**. CRC32 protects only the control file and WAL records, so a torn or corrupted page is read back as valid data |
 | LIM-111 | Guaranteed | — | Each table keeps its data pages as individual UUID-named files under `data/<db>/<schema>/tables/<table>/data/` |
@@ -291,12 +293,12 @@ These rows exist so that every error code the engine can raise is accounted for.
 
 ## How to read the Undefined rows
 
-There are twenty-two of them, in four groups. The groups matter more than the
+There are twenty-one of them, in four groups. The groups matter more than the
 individual rows, because each group has one kind of fix.
 
-1. **Silent wrong answers** -- LIM-049, LIM-050, LIM-055, LIM-098. The engine
-   answers and the answer deviates from SQL. These need a decision first (match
-   the standard, or declare a dialect), then a test either way.
+1. **Silent wrong answers** -- LIM-049, LIM-050. The engine answers and the
+   answer deviates from SQL. These need a decision first (match the standard, or
+   declare a dialect), then a test either way.
 2. **Unenforced invariants** -- LIM-084, LIM-107, LIM-121, LIM-130. The code is
    correct today only because no caller currently does the wrong thing. Pinning
    buffer-pool pages (LIM-107) has the widest reach.
@@ -304,7 +306,7 @@ individual rows, because each group has one kind of fix.
    and does the wrong thing. The equality fast path never runs, so every index
    scan walks the whole leaf chain.
 4. **Structural gaps** -- LIM-082, LIM-083, LIM-087, LIM-094, LIM-095, LIM-101,
-   LIM-103, LIM-109, LIM-110, LIM-135, LIM-143, LIM-152, LIM-157. A mechanism is
+   LIM-103, LIM-109, LIM-110, LIM-135, LIM-143, LIM-152, LIM-157, LIM-176. A mechanism is
    missing rather than broken: index delete, an index cursor, statistics,
    spilling, space reclamation, WAL cache trimming, page checksums,
    authentication, runtime configuration, endianness independence.

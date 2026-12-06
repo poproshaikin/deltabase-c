@@ -53,6 +53,22 @@ namespace storage
         return catalog_.exists_schema(schema_name);
     }
 
+    void
+    DDLService::drop_schema(const std::string& schema_name, txn::Transaction& txn)
+    {
+        auto* schema = get_schema(schema_name);
+        if (!schema)
+            throw EngineException("Schema " + schema_name + " does not exist",
+                                  EngineException::Code::SCHEMA_NOT_EXISTS);
+
+        const auto schema_unchanged = *schema;
+
+        catalog_.delete_schema(schema_unchanged.id);
+
+        DeleteSchemaRecord record(schema_unchanged);
+        txn.append_log(record);
+    }
+
     MetaSchema*
     DDLService::get_schema(const std::string& name)
     {

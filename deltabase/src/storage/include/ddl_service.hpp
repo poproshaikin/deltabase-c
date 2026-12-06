@@ -43,6 +43,9 @@ namespace storage
         types::MetaSchema*
         get_schema(const std::string& name);
 
+        void
+        drop_schema(const std::string& schema_name, txn::Transaction& txn);
+
         types::MetaTable*
         create_table(
             const std::string& table_name,

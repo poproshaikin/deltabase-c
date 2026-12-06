@@ -143,6 +143,14 @@ namespace exq
         {
             return plan(std::get<CreateDatabaseStmt>(ast.value));
         }
+        if (ast.type == AstNodeType::CREATE_SCHEMA)
+        {
+            return plan(std::get<CreateSchemaStmt>(ast.value));
+        }
+        if (ast.type == AstNodeType::DROP_SCHEMA)
+        {
+            return plan(std::get<DropSchemaStmt>(ast.value));
+        }
         if (ast.type == AstNodeType::CREATE_TABLE)
         {
             return plan(std::get<CreateTableStmt>(ast.value));
@@ -655,6 +663,36 @@ namespace exq
         QueryPlan plan;
         plan.root = std::move(root);
         plan.type = QueryPlan::Type::DROP_INDEX;
+        plan.needs_stream = false;
+        plan.db_specific = true;
+        plan.needs_txn = true;
+        return plan;
+    }
+
+    QueryPlan
+    StdPlanner::plan(const CreateSchemaStmt& stmt) const
+    {
+        std::unique_ptr<IPlanNode> root =
+            std::make_unique<CreateSchemaPlanNode>(stmt.name.value);
+
+        QueryPlan plan;
+        plan.root = std::move(root);
+        plan.type = QueryPlan::Type::CREATE_SCHEMA;
+        plan.needs_stream = false;
+        plan.db_specific = true;
+        plan.needs_txn = true;
+        return plan;
+    }
+
+    QueryPlan
+    StdPlanner::plan(const DropSchemaStmt& stmt) const
+    {
+        std::unique_ptr<IPlanNode> root =
+            std::make_unique<DropSchemaPlanNode>(stmt.name.value);
+
+        QueryPlan plan;
+        plan.root = std::move(root);
+        plan.type = QueryPlan::Type::DROP_SCHEMA;
         plan.needs_stream = false;
         plan.db_specific = true;
         plan.needs_txn = true;

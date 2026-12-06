@@ -18,6 +18,7 @@ public:
         DB_LOCKED,
         SCHEMA_NOT_EXISTS,
         SCHEMA_EXISTS,
+        SCHEMA_NOT_EMPTY,
         TABLE_NOT_EXISTS,
         TABLE_EXISTS,
         COLUMN_NOT_EXISTS,

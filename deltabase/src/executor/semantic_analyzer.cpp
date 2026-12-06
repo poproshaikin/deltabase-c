@@ -45,6 +45,9 @@ namespace exq
         case AstNodeType::CREATE_TABLE:
             return analyze_create_table(std::get<CreateTableStmt>(node.value));
 
+        case AstNodeType::CREATE_SCHEMA:
+            return analyze_create_schema(std::get<CreateSchemaStmt>(node.value));
+
         case AstNodeType::CREATE_INDEX:
             return analyze_create_index(std::get<CreateIndexStmt>(node.value));
 
@@ -56,6 +59,9 @@ namespace exq
 
         case AstNodeType::DROP_TABLE:
             return analyze_drop_table(std::get<DropTableStmt>(node.value));
+
+        case AstNodeType::DROP_SCHEMA:
+            return analyze_drop_schema(std::get<DropSchemaStmt>(node.value));
 
         default:
             throw std::runtime_error(
@@ -606,6 +612,35 @@ namespace exq
             return AnalysisResult(EngineException(
                 "Table '" + stmt.table.table_name.value + "' doesn't exist",
                 EngineException::Code::TABLE_NOT_EXISTS));
+
+        return AnalysisResult(true);
+    }
+
+    AnalysisResult
+    SemanticAnalyzer::analyze_create_schema(const CreateSchemaStmt& stmt) const
+    {
+        if (ssp_.ddl().exists_schema(stmt.name.value))
+            return AnalysisResult(EngineException(
+                "Schema '" + stmt.name.value + "' already exists",
+                EngineException::Code::SCHEMA_EXISTS));
+
+        return AnalysisResult(true);
+    }
+
+    AnalysisResult
+    SemanticAnalyzer::analyze_drop_schema(const DropSchemaStmt& stmt) const
+    {
+        if (!ssp_.ddl().exists_schema(stmt.name.value))
+            return AnalysisResult(EngineException(
+                "Schema '" + stmt.name.value + "' doesn't exist",
+                EngineException::Code::SCHEMA_NOT_EXISTS));
+
+        const auto* schema = ssp_.ddl().get_schema(stmt.name.value);
+        for (const auto* table : ssp_.ddl().get_all_tables())
+            if (table->schema_id == schema->id)
+                return AnalysisResult(EngineException(
+                    "Schema '" + stmt.name.value + "' is not empty",
+                    EngineException::Code::SCHEMA_NOT_EMPTY));
 
         return AnalysisResult(true);
     }

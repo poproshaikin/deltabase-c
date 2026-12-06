@@ -38,7 +38,9 @@ namespace types
             DROP_TABLE,
             ALTER_TABLE,
             VIRTUAL_TABLE,
-            AGGREGATE
+            AGGREGATE,
+            CREATE_SCHEMA,
+            DROP_SCHEMA
         };
 
         virtual constexpr Type
@@ -64,6 +66,8 @@ namespace types
             CREATE_INDEX,
             DROP_INDEX,
             DROP_TABLE,
+            CREATE_SCHEMA,
+            DROP_SCHEMA,
         };
 
         Type type = Type::UNDEFINED;
@@ -483,6 +487,38 @@ namespace types
         type() const override
         {
             return Type::DROP_TABLE;
+        }
+    };
+
+    struct CreateSchemaPlanNode final : LeafPlanNode
+    {
+        std::string schema_name;
+
+        explicit
+        CreateSchemaPlanNode(const std::string& schema_name) : schema_name(schema_name)
+        {
+        }
+
+        constexpr Type
+        type() const override
+        {
+            return Type::CREATE_SCHEMA;
+        }
+    };
+
+    struct DropSchemaPlanNode final : LeafPlanNode
+    {
+        std::string schema_name;
+
+        explicit
+        DropSchemaPlanNode(const std::string& schema_name) : schema_name(schema_name)
+        {
+        }
+
+        constexpr Type
+        type() const override
+        {
+            return Type::DROP_SCHEMA;
         }
     };
 } // namespace types

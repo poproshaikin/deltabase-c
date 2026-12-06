@@ -76,6 +76,9 @@ namespace sql
     static std::optional<AstOperator>
     to_ast_operator(SqlOperator type);
 
+    static void
+    assignment_to_equality(BinaryExpr& expr);
+
     AstNode
     SqlParser::parse()
     {
@@ -128,6 +131,9 @@ namespace sql
 
             else if (match(SqlKeyword::TABLE))
                 parsed = AstNode(AstNodeType::DROP_TABLE, parse_drop_table());
+
+            else if (match(SqlKeyword::SCHEMA))
+                parsed = AstNode(AstNodeType::DROP_SCHEMA, parse_drop_schema());
 
             else
                 throw EngineException("Unsupported statement",
@@ -221,6 +227,7 @@ namespace sql
         {
             advance_or_throw();
             stmt.where = parse_binary_expr(0);
+            assignment_to_equality(*stmt.where);
         }
 
         if (match(SqlKeyword::GROUP))
@@ -466,42 +473,54 @@ namespace sql
 
         match_or_throw(SqlKeyword::VALUES, "Expected 'VALUES' keyword");
 
-        advance_or_throw();
-        match_or_throw(SqlSymbol::LPAREN, "Expected left parenthesis");
-
-        ValuesExpr values{};
         while (true)
         {
             advance_or_throw();
+            match_or_throw(SqlSymbol::LPAREN, "Expected left parenthesis");
 
-            if (match(SqlKeyword::_NULL))
+            ValuesExpr values{};
+            while (true)
             {
-                current()->type = SqlTokenType::LITERAL;
-                current()->detail = SqlLiteral::_NULL;
+                advance_or_throw();
+
+                if (match(SqlKeyword::_NULL))
+                {
+                    current()->type = SqlTokenType::LITERAL;
+                    current()->detail = SqlLiteral::_NULL;
+                }
+
+                if (match(SqlKeyword::TRUE) || match(SqlKeyword::FALSE))
+                {
+                    current()->type = SqlTokenType::LITERAL;
+                    current()->detail = SqlLiteral::BOOL;
+                }
+
+                if (!match(SqlTokenType::LITERAL))
+                    throw EngineException("Expected a literal in VALUES expression",
+                                          EngineException::Code::SYNTAX_ERROR);
+
+                values.values.push_back(*current());
+
+                if (!advance() || !match(SqlSymbol::COMMA))
+                {
+                    current_--;
+                    break;
+                }
             }
+            stmt.values.push_back(std::move(values));
 
-            if (match(SqlKeyword::TRUE) || match(SqlKeyword::FALSE))
-            {
-                current()->type = SqlTokenType::LITERAL;
-                current()->detail = SqlLiteral::BOOL;
-            }
+            advance_or_throw();
+            match_or_throw(SqlSymbol::RPAREN, "Expected right parenthesis");
 
-            if (!match(SqlTokenType::LITERAL))
-                throw EngineException("Expected a literal in VALUES expression",
-                                      EngineException::Code::SYNTAX_ERROR);
+            if (!advance())
+                break;
 
-            values.values.push_back(*current());
-
-            if (!advance() || !match(SqlSymbol::COMMA))
+            if (!match(SqlSymbol::COMMA))
             {
                 current_--;
                 break;
             }
         }
-        stmt.values.push_back(values);
-
-        advance_or_throw();
-        match_or_throw(SqlSymbol::RPAREN, "Expected right parenthesis");
 
         return stmt;
     }
@@ -539,6 +558,7 @@ namespace sql
         {
             advance();
             stmt.where = parse_binary_expr(0);
+            assignment_to_equality(*stmt.where);
         }
 
         return stmt;
@@ -559,6 +579,7 @@ namespace sql
         {
             advance();
             stmt.where = parse_binary_expr(0);
+            assignment_to_equality(*stmt.where);
         }
 
         return stmt;
@@ -979,6 +1000,18 @@ namespace sql
         return stmt;
     }
 
+    DropSchemaStmt
+    SqlParser::parse_drop_schema()
+    {
+        DropSchemaStmt stmt;
+
+        match_or_throw(SqlKeyword::SCHEMA);
+        advance_or_throw("Expected schema identifier");
+
+        stmt.name = *current();
+        return stmt;
+    }
+
     static std::optional<AstOperator>
     to_ast_operator(SqlOperator type)
     {
@@ -1064,6 +1097,19 @@ namespace sql
         }
 
         return left;
+    }
+
+    static void
+    assignment_to_equality(BinaryExpr& expr)
+    {
+        if (expr.op == AstOperator::ASSIGN)
+            expr.op = AstOperator::EQ;
+
+        for (auto* side : {expr.left.get(), expr.right.get()})
+        {
+            if (side != nullptr && side->type == AstNodeType::BINARY_EXPR)
+                assignment_to_equality(std::get<BinaryExpr>(side->value));
+        }
     }
 
     BinaryExpr

@@ -74,6 +74,9 @@ namespace sql
         types::DropTableStmt
         parse_drop_table();
 
+        types::DropSchemaStmt
+        parse_drop_schema();
+
         std::unique_ptr<types::AstNode>
         parse_binary_tree(int min_priority);
 

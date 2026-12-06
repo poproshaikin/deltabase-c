@@ -3,6 +3,7 @@
 //
 #include "lexer.hpp"
 #include "dictionary.hpp"
+#include "../misc/include/exceptions.hpp"
 
 #include <iostream>
 #include <sstream>
@@ -46,6 +47,20 @@ namespace sql
             if (*p == '.')
                 dot_found = true;
             ++p;
+        }
+
+        if (*p == 'e' || *p == 'E')
+        {
+            const char* exponent = p + 1;
+            if (*exponent == '+' || *exponent == '-')
+                ++exponent;
+
+            if (isdigit(*exponent))
+            {
+                p = exponent;
+                while (isdigit(*p))
+                    ++p;
+            }
         }
 
         return p - str;
@@ -146,20 +161,38 @@ namespace sql
             }
             else if (c == '\'')
             {
-                size_t word_start = i + 1;
-                size_t word_end = query.find('\'', word_start);
+                std::string word;
+                size_t cursor = i + 1;
+                bool terminated = false;
 
-                if (word_end == std::string::npos)
+                while (cursor < query.length())
                 {
-                    throw std::runtime_error("Unterminated string literal");
+                    if (query[cursor] != '\'')
+                    {
+                        word.push_back(query[cursor++]);
+                        continue;
+                    }
+
+                    if (cursor + 1 < query.length() && query[cursor + 1] == '\'')
+                    {
+                        word.push_back('\'');
+                        cursor += 2;
+                        continue;
+                    }
+
+                    ++cursor;
+                    terminated = true;
+                    break;
                 }
 
-                std::string word = query.substr(word_start, word_end - word_start);
-                SqlToken token(SqlTokenType::LITERAL, word, line, pos, SqlLiteral::STRING);
+                if (!terminated)
+                    throw EngineException("Unterminated string literal",
+                                          EngineException::Code::SYNTAX_ERROR);
 
+                SqlToken token(SqlTokenType::LITERAL, word, line, pos, SqlLiteral::STRING);
                 result.push_back(token);
 
-                size_t consumed = (word_end + 1) - i;
+                size_t consumed = cursor - i;
                 i += consumed;
                 pos += consumed;
             }
@@ -169,9 +202,10 @@ namespace sql
                 size_t word_end = query.find('"', word_start);
 
                 if (word_end == std::string::npos)
-                    throw std::runtime_error("Unterminated quoted identifier");
+                    throw EngineException("Unterminated quoted identifier",
+                                          EngineException::Code::SYNTAX_ERROR);
 
-                std::string word = query.substr(word_start, word_end - word_start);
+                std::string word = to_lower(query.substr(word_start, word_end - word_start));
 
                 SqlToken token(SqlTokenType::IDENTIFIER, word, line, pos);
 

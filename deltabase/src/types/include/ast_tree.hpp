@@ -32,6 +32,7 @@ namespace types
         CREATE_INDEX,
         DROP_INDEX,
         DROP_TABLE,
+        DROP_SCHEMA,
         ALTER_TABLE,
         ADD_COLUMN,
         BEGIN,
@@ -335,6 +336,11 @@ namespace types
         TableIdentifier table;
     };
 
+    struct DropSchemaStmt
+    {
+        SqlToken name;
+    };
+
     struct CreateDatabaseStmt
     {
         SqlToken name;
@@ -365,6 +371,7 @@ namespace types
         CreateIndexStmt,
         DropIndexStmt,
         DropTableStmt,
+        DropSchemaStmt,
         ColumnDefinition,
         AlterTableStmt,
         BeginTxnStmt,

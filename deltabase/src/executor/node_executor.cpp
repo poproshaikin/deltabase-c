@@ -8,6 +8,7 @@
 
 #include <cassert>
 #include <cstring>
+#include <limits>
 
 #include "../misc/include/convert.hpp"
 #include "../storage/include/storage_service_provider.hpp"
@@ -237,7 +238,6 @@ namespace exq
             indices.push_back(idx);
         }
 
-        std::ranges::sort(indices);
         indices_ = std::move(indices);
     }
 
@@ -457,12 +457,23 @@ namespace exq
             return acc.seen ? make_real(acc.sum / static_cast<double>(acc.count)) : make_null();
 
         case AggregateKind::SUM:
+        {
             if (!acc.seen)
                 return make_null();
 
-            return table_.get_column(index).type == DataType::INTEGER
-                       ? make_integer(static_cast<int>(acc.sum))
-                       : make_real(acc.sum);
+            if (table_.get_column(index).type != DataType::INTEGER)
+                return make_real(acc.sum);
+
+            if (acc.sum < static_cast<double>(std::numeric_limits<int>::min()) ||
+                acc.sum > static_cast<double>(std::numeric_limits<int>::max()))
+                throw EngineException(
+                    "SUM over column '" + table_.get_column(index).name +
+                    "' does not fit in INTEGER",
+                    EngineException::Code::TYPE_MISMATCH
+                );
+
+            return make_integer(static_cast<int>(acc.sum));
+        }
 
         default:
             return acc.seen ? acc.extreme : make_null();
@@ -1202,6 +1213,70 @@ namespace exq
         return {};
     }
 
+    CreateSchemaNodeExecutor::CreateSchemaNodeExecutor(
+        const std::string& schema_name,
+        storage::StorageServiceProvider& service_provider,
+        ExecutionContext& ctx
+    )
+        : schema_name_(schema_name), service_provider_(service_provider), ctx_(ctx)
+    {
+    }
+
+    void
+    CreateSchemaNodeExecutor::open()
+    {
+    }
+
+    bool
+    CreateSchemaNodeExecutor::next(DataRow& out)
+    {
+        service_provider_.ddl().create_schema(schema_name_, *ctx_.txn);
+        return false;
+    }
+
+    void
+    CreateSchemaNodeExecutor::close()
+    {
+    }
+
+    OutputSchema
+    CreateSchemaNodeExecutor::output_schema()
+    {
+        return {};
+    }
+
+    DropSchemaNodeExecutor::DropSchemaNodeExecutor(
+        const std::string& schema_name,
+        storage::StorageServiceProvider& service_provider,
+        ExecutionContext& ctx
+    )
+        : schema_name_(schema_name), service_provider_(service_provider), ctx_(ctx)
+    {
+    }
+
+    void
+    DropSchemaNodeExecutor::open()
+    {
+    }
+
+    bool
+    DropSchemaNodeExecutor::next(DataRow& out)
+    {
+        service_provider_.ddl().drop_schema(schema_name_, *ctx_.txn);
+        return false;
+    }
+
+    void
+    DropSchemaNodeExecutor::close()
+    {
+    }
+
+    OutputSchema
+    DropSchemaNodeExecutor::output_schema()
+    {
+        return {};
+    }
+
     std::unique_ptr<INodeExecutor>
     NodeExecutorFactory::from_plan(
         const IPlanNode& node,
@@ -1368,6 +1443,16 @@ namespace exq
         {
             const auto& n = static_cast<const DropTablePlanNode&>(node);
             return std::make_unique<DropTableNodeExecutor>(n.table_name, n.schema_name, ssp, ctx);
+        }
+        case IPlanNode::Type::CREATE_SCHEMA:
+        {
+            const auto& n = static_cast<const CreateSchemaPlanNode&>(node);
+            return std::make_unique<CreateSchemaNodeExecutor>(n.schema_name, ssp, ctx);
+        }
+        case IPlanNode::Type::DROP_SCHEMA:
+        {
+            const auto& n = static_cast<const DropSchemaPlanNode&>(node);
+            return std::make_unique<DropSchemaNodeExecutor>(n.schema_name, ssp, ctx);
         }
         default:
             throw std::runtime_error(

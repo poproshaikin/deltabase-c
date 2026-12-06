@@ -606,6 +606,60 @@ namespace exq
         output_schema() override;
     };
 
+    class CreateSchemaNodeExecutor final : public INodeExecutor
+    {
+        std::string schema_name_;
+        storage::StorageServiceProvider& service_provider_;
+        types::ExecutionContext& ctx_;
+
+    public:
+        explicit
+        CreateSchemaNodeExecutor(
+            const std::string& schema_name,
+            storage::StorageServiceProvider& service_provider,
+            types::ExecutionContext& ctx
+        );
+
+        void
+        open() override;
+
+        bool
+        next(types::DataRow& out) override;
+
+        void
+        close() override;
+
+        types::OutputSchema
+        output_schema() override;
+    };
+
+    class DropSchemaNodeExecutor final : public INodeExecutor
+    {
+        std::string schema_name_;
+        storage::StorageServiceProvider& service_provider_;
+        types::ExecutionContext& ctx_;
+
+    public:
+        explicit
+        DropSchemaNodeExecutor(
+            const std::string& schema_name,
+            storage::StorageServiceProvider& service_provider,
+            types::ExecutionContext& ctx
+        );
+
+        void
+        open() override;
+
+        bool
+        next(types::DataRow& out) override;
+
+        void
+        close() override;
+
+        types::OutputSchema
+        output_schema() override;
+    };
+
     class NodeExecutorFactory
     {
     public:
