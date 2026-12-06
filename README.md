@@ -7,18 +7,23 @@ DeltaBase implements the full classic DB stack: SQL parsing, semantic analysis, 
 
 ## Features
 
-- **SQL** — `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `CREATE/DROP TABLE`, `ALTER TABLE`, `CREATE/DROP INDEX`, `CREATE DATABASE`, `CREATE SCHEMA`
-- **Data types** — `INTEGER`, `REAL`, `CHAR`, `BOOL`, `TEXT`
-- **Constraints** — `NOT NULL`, `UNIQUE`, `DEFAULT`, `AUTOINCREMENT` (sequence-backed), `PRIMARY KEY` (auto-creates B+ tree index)
-- **Transactions** — explicit `BEGIN` / `COMMIT` / `ROLLBACK`; UUID-keyed transaction IDs
+- **SQL** — `SELECT` (with `WHERE`, `ORDER BY`, `LIMIT`/`OFFSET`, `GROUP BY`, `HAVING`, aggregates), `INSERT` (multi-row), `UPDATE`, `DELETE`, `CREATE/DROP TABLE`, `ALTER TABLE`, `CREATE/DROP INDEX`, `CREATE/DROP SCHEMA`, `CREATE/DROP SEQUENCE`, `CREATE DATABASE`
+- **Aggregates** — `COUNT`, `SUM`, `AVG`, `MIN`, `MAX`, with `GROUP BY` implemented as sort-then-group (no hashing) and standard NULL/empty-input semantics
+- **Data types** — `INTEGER`, `REAL`, `BOOL`, `TEXT`
+- **Constraints** — `NOT NULL`, `UNIQUE`, `DEFAULT`, `AUTOINCREMENT` (sequence-backed), `PRIMARY KEY` (auto-creates a B+ tree index), `FOREIGN KEY` with `ON DELETE CASCADE`/`SET NULL`/`RESTRICT`
+- **Transactions** — explicit `BEGIN` / `COMMIT` / `ROLLBACK`; UUID-keyed transaction IDs; whole-database strict two-phase locking
 - **WAL** — append-only log with before/after images for data and DDL operations
 - **Crash recovery** — ARIES REDO+UNDO with Compensation Log Records (CLR); no lost committed work, no partial writes
-- **B+ tree indexes** — disk-resident, paged, used automatically for primary key lookups
+- **B+ tree indexes** — disk-resident, paged; both `insert` and lazy `remove` are undo-safe, online and across a crash
+- **Per-query memory budget** — `ORDER BY`/`GROUP BY`/scans reserve against a configurable ceiling and fail loudly instead of exhausting memory
 - **Buffer pool** — LRU-evicting cache for data pages and index files; dirty-page tracking per transaction
 - **`information_schema`** — virtual `tables` view exposing catalog metadata
 - **TCP server** — remote connections with a session-per-UUID model and chunked result streaming
-- **Interactive CLI** — linenoise-powered REPL with meta-commands (e.g. `\connect`, `\list`)
+- **Interactive CLI** — linenoise-powered REPL (`.c <db>` to connect, `.q` to quit)
 - **Diagnostic tools** — standalone dump utilities for WAL, data pages, table metadata, and index files
+- **62 automated tests** — `tests/`, self-registering `TEST(suite, name)` harness, run via `build/bin/test`
+
+> **[`doc/SCOPE_AND_LIMITS.md`](deltabase/doc/SCOPE_AND_LIMITS.md)** is the engine's responsibility contract: close to 180 numbered rows stating exactly what is guaranteed, what is bounded by a number, what is deliberately rejected, and what is still undefined — harvested from the code and error codes, not written from memory.
 
 ---
 
@@ -147,25 +152,24 @@ SQL string
 ```bash
 cd deltabase
 cmake -G Ninja -B build .
-cd build
-ninja
+cmake --build build
 ```
 
-Executables appear in `build/build/bin/`.
+Executables appear in `build/bin/`. Run the test suite with `./build/bin/test`.
 
 ---
 
 ## Executables
 
-| Binary           | Description                                                  |
-|------------------|--------------------------------------------------------------|
-| `cli.exe`        | Interactive REPL — connect to a database and run SQL queries |
-| `server.exe`     | TCP server; accepts remote sessions over the custom protocol |
-| `test.exe`       | Test suite                                                   |
-| `wal_dump.exe`   | Print WAL log records for a database to stdout               |
-| `dp_dump.exe`    | Hex/row dump of a data page file                             |
-| `mt_dump.exe`    | Print table metadata (columns, indexes, constraints)         |
-| `index_dump.exe` | Print B+ tree index file contents                            |
+| Binary        | Description                                                  |
+|---------------|----------------------------------------------------------------|
+| `cli`         | Interactive REPL — connect to a database and run SQL queries |
+| `server`      | TCP server; accepts remote sessions over the custom protocol |
+| `test`        | Test suite (62 tests)                                         |
+| `wal_dump`    | Print WAL log records for a database to stdout                |
+| `dp_dump`     | Hex/row dump of a data page file                               |
+| `mt_dump`     | Print table metadata (columns, indexes, constraints)           |
+| `index_dump`  | Print B+ tree index file contents                              |
 
 ---
 
@@ -198,4 +202,7 @@ Returns: `table_catalog`, `table_schema`, `table_name`, `table_type`, `column_co
 - **`StorageServiceProvider`** is the DI container for the storage layer; it owns infrastructure objects (IOManager, WALManager, BufferPool, CatalogCache, RecoveryManager, TransactionManager) and service objects (DDLService, DMLService, DqlService). Infrastructure is initialized first (declaration order matters).
 - **Volcano model:** every plan node implements `open() / next() / close()`. `next()` returns one row at a time; the caller drives iteration.
 - **LRU buffer pool** tracks dirty pages per transaction. On commit, dirty pages are flushed; on rollback, dirty pages are discarded from the pool.
-- **Sequences** back `AUTOINCREMENT` columns; sequence state is persisted to disk and WAL-logged.
+- **Sequences** back `AUTOINCREMENT` columns and are also usable standalone via `CREATE SEQUENCE`/`DROP SEQUENCE`; state is persisted to disk and WAL-logged.
+- **`GROUP BY`** sorts by the grouping keys rather than hashing them, since a total order over `DataToken` (including `NULL`) was already needed for `ORDER BY`.
+- **Index undo is logical, not physical**: a rolled-back index delete is compensated by re-inserting the removed entry, not by restoring a byte-exact page image — matching how row-level undo already works. Index *insert* undo is designed the same way but not yet implemented (`doc/INDEX_UNDO_PLAN.md`).
+- **Design decisions for each feature are written down before the code**, in `deltabase/doc/*_PLAN.md` — the reasoning survives independently of the diff that implements it.
