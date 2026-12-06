@@ -52,6 +52,7 @@ namespace types
         AUTOINCREMENT,
         UNIQUE,
         SCHEMA,
+        SEQUENCE,
         INDEX,
         ON,
         IS,

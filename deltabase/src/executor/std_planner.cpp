@@ -151,6 +151,14 @@ namespace exq
         {
             return plan(std::get<DropSchemaStmt>(ast.value));
         }
+        if (ast.type == AstNodeType::CREATE_SEQUENCE)
+        {
+            return plan(std::get<CreateSequenceStmt>(ast.value));
+        }
+        if (ast.type == AstNodeType::DROP_SEQUENCE)
+        {
+            return plan(std::get<DropSequenceStmt>(ast.value));
+        }
         if (ast.type == AstNodeType::CREATE_TABLE)
         {
             return plan(std::get<CreateTableStmt>(ast.value));
@@ -693,6 +701,42 @@ namespace exq
         QueryPlan plan;
         plan.root = std::move(root);
         plan.type = QueryPlan::Type::DROP_SCHEMA;
+        plan.needs_stream = false;
+        plan.db_specific = true;
+        plan.needs_txn = true;
+        return plan;
+    }
+
+    QueryPlan
+    StdPlanner::plan(const CreateSequenceStmt& stmt) const
+    {
+        auto schema_name = stmt.name.require_schema(db_config_);
+        auto sequence_name = stmt.name.table_name.value;
+
+        std::unique_ptr<IPlanNode> root =
+            std::make_unique<CreateSequencePlanNode>(sequence_name, schema_name);
+
+        QueryPlan plan;
+        plan.root = std::move(root);
+        plan.type = QueryPlan::Type::CREATE_SEQUENCE;
+        plan.needs_stream = false;
+        plan.db_specific = true;
+        plan.needs_txn = true;
+        return plan;
+    }
+
+    QueryPlan
+    StdPlanner::plan(const DropSequenceStmt& stmt) const
+    {
+        auto schema_name = stmt.name.require_schema(db_config_);
+        auto sequence_name = stmt.name.table_name.value;
+
+        std::unique_ptr<IPlanNode> root =
+            std::make_unique<DropSequencePlanNode>(sequence_name, schema_name);
+
+        QueryPlan plan;
+        plan.root = std::move(root);
+        plan.type = QueryPlan::Type::DROP_SEQUENCE;
         plan.needs_stream = false;
         plan.db_specific = true;
         plan.needs_txn = true;

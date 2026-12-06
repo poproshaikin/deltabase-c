@@ -52,6 +52,12 @@ namespace exq
         analyze_drop_schema(const types::DropSchemaStmt& stmt) const;
 
         types::AnalysisResult
+        analyze_create_sequence(const types::CreateSequenceStmt& stmt) const;
+
+        types::AnalysisResult
+        analyze_drop_sequence(const types::DropSequenceStmt& stmt) const;
+
+        types::AnalysisResult
         analyze_create_db(const types::CreateDatabaseStmt& stmt) const;
 
         types::AnalysisResult

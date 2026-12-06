@@ -461,6 +461,48 @@ namespace storage
     }
 
     void
+    DDLService::drop_sequence(
+        const std::string& sequence_name,
+        const std::string& schema_name,
+        txn::Transaction& txn)
+    {
+        auto* seq = get_sequence(sequence_name, schema_name);
+        if (!seq)
+            throw EngineException("Sequence '" + sequence_name + "' does not exist",
+                                  EngineException::Code::SEQUENCE_NOT_EXISTS);
+
+        drop_sequence(seq->id, txn);
+    }
+
+    bool
+    DDLService::exists_sequence(const std::string& sequence_name, const std::string& schema_name)
+    {
+        return get_sequence(sequence_name, schema_name) != nullptr;
+    }
+
+    bool
+    DDLService::exists_sequence(const TableIdentifier& identifier)
+    {
+        return get_sequence(identifier) != nullptr;
+    }
+
+    MetaSequence*
+    DDLService::get_sequence(const std::string& sequence_name, const std::string& schema_name)
+    {
+        auto* schema = get_schema(schema_name);
+        if (!schema)
+            return nullptr;
+
+        return catalog_.get_sequence(sequence_name, schema->id);
+    }
+
+    MetaSequence*
+    DDLService::get_sequence(const TableIdentifier& identifier)
+    {
+        return get_sequence(identifier.table_name.value, identifier.require_schema(cfg_));
+    }
+
+    void
     DDLService::create_index(
         const std::string& index_name,
         const std::string& table_name,

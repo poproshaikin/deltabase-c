@@ -1277,6 +1277,74 @@ namespace exq
         return {};
     }
 
+    CreateSequenceNodeExecutor::CreateSequenceNodeExecutor(
+        const std::string& sequence_name,
+        const std::string& schema_name,
+        storage::StorageServiceProvider& service_provider,
+        ExecutionContext& ctx
+    )
+        : sequence_name_(sequence_name), schema_name_(schema_name),
+          service_provider_(service_provider), ctx_(ctx)
+    {
+    }
+
+    void
+    CreateSequenceNodeExecutor::open()
+    {
+    }
+
+    bool
+    CreateSequenceNodeExecutor::next(DataRow& out)
+    {
+        service_provider_.ddl().create_sequence(sequence_name_, schema_name_, *ctx_.txn);
+        return false;
+    }
+
+    void
+    CreateSequenceNodeExecutor::close()
+    {
+    }
+
+    OutputSchema
+    CreateSequenceNodeExecutor::output_schema()
+    {
+        return {};
+    }
+
+    DropSequenceNodeExecutor::DropSequenceNodeExecutor(
+        const std::string& sequence_name,
+        const std::string& schema_name,
+        storage::StorageServiceProvider& service_provider,
+        ExecutionContext& ctx
+    )
+        : sequence_name_(sequence_name), schema_name_(schema_name),
+          service_provider_(service_provider), ctx_(ctx)
+    {
+    }
+
+    void
+    DropSequenceNodeExecutor::open()
+    {
+    }
+
+    bool
+    DropSequenceNodeExecutor::next(DataRow& out)
+    {
+        service_provider_.ddl().drop_sequence(sequence_name_, schema_name_, *ctx_.txn);
+        return false;
+    }
+
+    void
+    DropSequenceNodeExecutor::close()
+    {
+    }
+
+    OutputSchema
+    DropSequenceNodeExecutor::output_schema()
+    {
+        return {};
+    }
+
     std::unique_ptr<INodeExecutor>
     NodeExecutorFactory::from_plan(
         const IPlanNode& node,
@@ -1453,6 +1521,16 @@ namespace exq
         {
             const auto& n = static_cast<const DropSchemaPlanNode&>(node);
             return std::make_unique<DropSchemaNodeExecutor>(n.schema_name, ssp, ctx);
+        }
+        case IPlanNode::Type::CREATE_SEQUENCE:
+        {
+            const auto& n = static_cast<const CreateSequencePlanNode&>(node);
+            return std::make_unique<CreateSequenceNodeExecutor>(n.sequence_name, n.schema_name, ssp, ctx);
+        }
+        case IPlanNode::Type::DROP_SEQUENCE:
+        {
+            const auto& n = static_cast<const DropSequencePlanNode&>(node);
+            return std::make_unique<DropSequenceNodeExecutor>(n.sequence_name, n.schema_name, ssp, ctx);
         }
         default:
             throw std::runtime_error(

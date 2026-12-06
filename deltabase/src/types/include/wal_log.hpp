@@ -57,6 +57,8 @@ namespace types
         BEGIN_CKPT,
         END_CKPT,
         SET_INDEX_ROOT,
+        DELETE_INDEX_ENTRY,
+        CLR_DELETE_INDEX_ENTRY,
     };
 
     namespace detail
@@ -948,6 +950,75 @@ namespace types
         }
     };
 
+    struct DeleteIndexEntryRecord
+    {
+        static constexpr auto type = WALRecordType::DELETE_INDEX_ENTRY;
+
+        LSN lsn = 0;
+        LSN prev_lsn = 0;
+        UUID txn_id = UUID::null();
+
+        IndexId index_id;
+        IndexPageId index_page_id;
+        DataToken key;
+        RowPtr row_ptr;
+
+        DeleteIndexEntryRecord() = default;
+
+        DeleteIndexEntryRecord(
+            const IndexId& index_id,
+            IndexPageId index_page_id,
+            const DataToken& key,
+            const RowPtr& row_ptr)
+            : index_id(index_id), index_page_id(index_page_id), key(key), row_ptr(row_ptr)
+        {
+        }
+
+        DeleteIndexEntryRecord(
+            LSN lsn,
+            LSN prev_lsn,
+            const UUID& txn_id,
+            const IndexId& index_id,
+            IndexPageId index_page_id,
+            const DataToken& key,
+            const RowPtr& row_ptr)
+            : lsn(lsn), prev_lsn(prev_lsn), txn_id(txn_id), index_id(index_id),
+              index_page_id(index_page_id), key(key), row_ptr(row_ptr)
+        {
+        }
+    };
+
+    struct CLRDeleteIndexEntryRecord
+    {
+        static constexpr auto type = WALRecordType::CLR_DELETE_INDEX_ENTRY;
+
+        LSN lsn = 0;
+        LSN prev_lsn = 0;
+        UUID txn_id = UUID::null();
+
+        LSN undo_next_lsn = 0;
+        IndexId index_id;
+        IndexPageId index_page_id;
+        DataToken key;
+        RowPtr row_ptr;
+
+        CLRDeleteIndexEntryRecord() = default;
+
+        CLRDeleteIndexEntryRecord(
+            LSN lsn,
+            LSN prev_lsn,
+            const UUID& txn_id,
+            LSN undo_next_lsn,
+            const IndexId& index_id,
+            IndexPageId index_page_id,
+            const DataToken& key,
+            const RowPtr& row_ptr)
+            : lsn(lsn), prev_lsn(prev_lsn), txn_id(txn_id), undo_next_lsn(undo_next_lsn),
+              index_id(index_id), index_page_id(index_page_id), key(key), row_ptr(row_ptr)
+        {
+        }
+    };
+
     struct BeginCkptRecord
     {
         static constexpr auto type = WALRecordType::BEGIN_CKPT;
@@ -1042,13 +1113,18 @@ namespace types
         CommitTxnRecord,
         RollbackTxnRecord,
 
+        DeleteIndexEntryRecord,
+        CLRDeleteIndexEntryRecord,
+
         BeginCkptRecord,
         EndCkptRecord
     >;
 
     using WALIndexRecord = detail::WALRecordVariant<
         WriteIndexPageRecord,
-        SetIndexRootRecord
+        SetIndexRootRecord,
+        DeleteIndexEntryRecord,
+        CLRDeleteIndexEntryRecord
     >;
 
     using WALDataRecord = detail::WALRecordVariant<
@@ -1098,7 +1174,8 @@ namespace types
         CLRDeleteTableRecord,
         CLRCreateIndexRecord,
         CLRDropIndexRecord,
-        CLRDropSequenceRecord>;
+        CLRDropSequenceRecord,
+        CLRDeleteIndexEntryRecord>;
 
     using WALTxnRecord =
     detail::WALRecordVariant<BeginTxnRecord, CommitTxnRecord, RollbackTxnRecord>;

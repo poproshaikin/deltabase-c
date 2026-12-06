@@ -25,6 +25,9 @@ public:
         COLUMN_EXISTS,
         INDEX_NOT_EXISTS,
         INDEX_EXISTS,
+        SEQUENCE_NOT_EXISTS,
+        SEQUENCE_EXISTS,
+        SEQUENCE_IN_USE,
 
         // Constraint violations
         UNIQUE_VIOLATION,

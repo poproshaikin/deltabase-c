@@ -8,6 +8,57 @@
 
 #include <algorithm>
 
+namespace
+{
+    using namespace types;
+
+    bool
+    remove_from_leaf(IndexFile& file, IndexPageId page_id, const DataToken& key, const RowPtr& row_ptr)
+    {
+        for (auto& page : file.pages)
+        {
+            if (page.id != page_id || !page.is_leaf)
+                continue;
+
+            auto& leaf = std::get<LeafIndexNode>(page.data);
+            for (size_t i = 0; i < leaf.keys.size(); ++i)
+            {
+                if (DataToken::compare_ordered(leaf.keys[i], key) != 0 || leaf.rows[i] != row_ptr)
+                    continue;
+
+                leaf.keys.erase(leaf.keys.begin() + static_cast<long>(i));
+                leaf.rows.erase(leaf.rows.begin() + static_cast<long>(i));
+                return true;
+            }
+            return false;
+        }
+        return false;
+    }
+
+    void
+    insert_into_leaf(IndexFile& file, IndexPageId page_id, const DataToken& key, const RowPtr& row_ptr)
+    {
+        for (auto& page : file.pages)
+        {
+            if (page.id != page_id || !page.is_leaf)
+                continue;
+
+            auto& leaf = std::get<LeafIndexNode>(page.data);
+            size_t pos = 0;
+            while (pos < leaf.keys.size() && DataToken::compare_ordered(leaf.keys[pos], key) < 0)
+                ++pos;
+
+            if (pos < leaf.keys.size() &&
+                DataToken::compare_ordered(leaf.keys[pos], key) == 0 && leaf.rows[pos] == row_ptr)
+                return;
+
+            leaf.keys.insert(leaf.keys.begin() + static_cast<long>(pos), key);
+            leaf.rows.insert(leaf.rows.begin() + static_cast<long>(pos), row_ptr);
+            return;
+        }
+    }
+}
+
 namespace recovery
 {
     using namespace types;
@@ -401,6 +452,18 @@ namespace recovery
     }
 
     void
+    RecoveryManager::redo(const DeleteIndexEntryRecord& record, IndexFile& file)
+    {
+        remove_from_leaf(file, record.index_page_id, record.key, record.row_ptr);
+    }
+
+    void
+    RecoveryManager::redo(const CLRDeleteIndexEntryRecord& record, IndexFile& file)
+    {
+        insert_into_leaf(file, record.index_page_id, record.key, record.row_ptr);
+    }
+
+    void
     RecoveryManager::redo(const CLRInsertRecord& record, DataPage& page)
     {
         for (auto& row : page.rows)
@@ -470,6 +533,36 @@ namespace recovery
                         {
                             txn_prev_lsn = r.lsn;
                             current = r.undo_next_lsn;
+                            return;
+                        }
+                        else if constexpr (std::is_same_v<R, DeleteIndexEntryRecord>)
+                        {
+                            auto file = io_.read_index_file(r.index_id);
+                            if (!file)
+                            {
+                                current = r.prev_lsn;
+                                return;
+                            }
+
+                            auto clr = make_clr(r);
+                            clr = std::visit(
+                                [&](auto rec) -> WALRecord
+                                {
+                                    rec.lsn = txn_prev_lsn;
+                                    return rec;
+                                },
+                                clr
+                            );
+
+                            LSN clr_lsn = wal_.get_next_lsn();
+                            wal_.append_log(clr);
+                            wal_.flush();
+
+                            undo_record(r, *file, clr_lsn);
+                            io_.write(*file);
+
+                            txn_prev_lsn = clr_lsn;
+                            current = r.prev_lsn;
                             return;
                         }
                         else if constexpr (
@@ -766,6 +859,13 @@ namespace recovery
         catalog.put(record.before, last_lsn);
     }
 
+    void
+    RecoveryManager::undo_record(const DeleteIndexEntryRecord& record, IndexFile& file, LSN last_lsn)
+    {
+        insert_into_leaf(file, record.index_page_id, record.key, record.row_ptr);
+        file.last_lsn = last_lsn;
+    }
+
     WALRecord
     RecoveryManager::make_clr(const InsertRecord& record) const
     {
@@ -869,6 +969,14 @@ namespace recovery
     RecoveryManager::make_clr(const DropIndexRecord& record) const
     {
         return CLRDropIndexRecord(record.lsn, 0, record.txn_id, record.prev_lsn, record.before);
+    }
+
+    WALRecord
+    RecoveryManager::make_clr(const DeleteIndexEntryRecord& record) const
+    {
+        return CLRDeleteIndexEntryRecord(
+            record.lsn, 0, record.txn_id, record.prev_lsn,
+            record.index_id, record.index_page_id, record.key, record.row_ptr);
     }
 
     WALRecord

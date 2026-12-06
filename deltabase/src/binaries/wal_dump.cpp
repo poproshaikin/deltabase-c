@@ -272,12 +272,20 @@ namespace
             return "DROP_INDEX";
         case WALRecordType::CLR_DROP_INDEX:
             return "CLR_DROP_INDEX";
+        case WALRecordType::DROP_SEQUENCE:
+            return "DROP_SEQUENCE";
+        case WALRecordType::CLR_DROP_SEQUENCE:
+            return "CLR_DROP_SEQUENCE";
         case WALRecordType::LINK_DATA_PAGE:
             return "LINK_DATA_PAGE";
         case WALRecordType::WRITE_INDEX_PAGE:
             return "WRITE_INDEX_PAGE";
         case WALRecordType::SET_INDEX_ROOT:
             return "SET_INDEX_ROOT";
+        case WALRecordType::DELETE_INDEX_ENTRY:
+            return "DELETE_INDEX_ENTRY";
+        case WALRecordType::CLR_DELETE_INDEX_ENTRY:
+            return "CLR_DELETE_INDEX_ENTRY";
         case WALRecordType::BEGIN_CKPT:
             return "BEGIN_CKPT";
         case WALRecordType::END_CKPT:

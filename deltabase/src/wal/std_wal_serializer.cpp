@@ -186,6 +186,47 @@ namespace wal
     }
 
     MemoryStream
+    StdWalSerializer::serialize(const DeleteIndexEntryRecord& record) const
+    {
+        MemoryStream stream;
+        stream.write(&record.type, sizeof(record.type));
+        stream.write(&record.lsn, sizeof(record.lsn));
+        stream.write(&record.prev_lsn, sizeof(record.prev_lsn));
+        stream.write(&record.txn_id, sizeof(uuid_t));
+        stream.write(record.index_id.raw(), sizeof(uuid_t));
+        stream.write(&record.index_page_id, sizeof(record.index_page_id));
+
+        auto serialized_key = binary_serializer_.serialize_dt(record.key);
+        stream.append(serialized_key, serialized_key.size());
+
+        stream.write(record.row_ptr.first.raw(), sizeof(uuid_t));
+        stream.write(&record.row_ptr.second, sizeof(record.row_ptr.second));
+
+        return stream;
+    }
+
+    MemoryStream
+    StdWalSerializer::serialize(const CLRDeleteIndexEntryRecord& record) const
+    {
+        MemoryStream stream;
+        stream.write(&record.type, sizeof(record.type));
+        stream.write(&record.lsn, sizeof(record.lsn));
+        stream.write(&record.prev_lsn, sizeof(record.prev_lsn));
+        stream.write(&record.txn_id, sizeof(uuid_t));
+        stream.write(&record.undo_next_lsn, sizeof(record.undo_next_lsn));
+        stream.write(record.index_id.raw(), sizeof(uuid_t));
+        stream.write(&record.index_page_id, sizeof(record.index_page_id));
+
+        auto serialized_key = binary_serializer_.serialize_dt(record.key);
+        stream.append(serialized_key, serialized_key.size());
+
+        stream.write(record.row_ptr.first.raw(), sizeof(uuid_t));
+        stream.write(&record.row_ptr.second, sizeof(record.row_ptr.second));
+
+        return stream;
+    }
+
+    MemoryStream
     StdWalSerializer::serialize(const CLRCreateSchemaRecord& record) const
     {
         MemoryStream stream;
@@ -1121,6 +1162,72 @@ namespace wal
             rec.txn_id = txn_id;
 
             out = rec;
+            return true;
+        }
+
+        case WALRecordType::DELETE_INDEX_ENTRY:
+        {
+            LSN lsn;
+            LSN prev_lsn;
+            UUID txn_id;
+            IndexId index_id;
+            IndexPageId index_page_id;
+            DataToken key;
+            RowPtr row_ptr;
+
+            if (!stream.read(&lsn, sizeof(lsn)))
+                return false;
+            if (!stream.read(&prev_lsn, sizeof(prev_lsn)))
+                return false;
+            if (!stream.read(txn_id.raw(), sizeof(uuid_t)))
+                return false;
+            if (!stream.read(index_id.raw(), sizeof(uuid_t)))
+                return false;
+            if (!stream.read(&index_page_id, sizeof(index_page_id)))
+                return false;
+            if (!binary_serializer_.deserialize_dt(stream, key))
+                return false;
+            if (!stream.read(row_ptr.first.raw(), sizeof(uuid_t)))
+                return false;
+            if (!stream.read(&row_ptr.second, sizeof(row_ptr.second)))
+                return false;
+
+            out = DeleteIndexEntryRecord(lsn, prev_lsn, txn_id, index_id, index_page_id, key, row_ptr);
+            return true;
+        }
+
+        case WALRecordType::CLR_DELETE_INDEX_ENTRY:
+        {
+            LSN lsn;
+            LSN prev_lsn;
+            UUID txn_id;
+            LSN undo_next_lsn;
+            IndexId index_id;
+            IndexPageId index_page_id;
+            DataToken key;
+            RowPtr row_ptr;
+
+            if (!stream.read(&lsn, sizeof(lsn)))
+                return false;
+            if (!stream.read(&prev_lsn, sizeof(prev_lsn)))
+                return false;
+            if (!stream.read(txn_id.raw(), sizeof(uuid_t)))
+                return false;
+            if (!stream.read(&undo_next_lsn, sizeof(undo_next_lsn)))
+                return false;
+            if (!stream.read(index_id.raw(), sizeof(uuid_t)))
+                return false;
+            if (!stream.read(&index_page_id, sizeof(index_page_id)))
+                return false;
+            if (!binary_serializer_.deserialize_dt(stream, key))
+                return false;
+            if (!stream.read(row_ptr.first.raw(), sizeof(uuid_t)))
+                return false;
+            if (!stream.read(&row_ptr.second, sizeof(row_ptr.second)))
+                return false;
+
+            out = CLRDeleteIndexEntryRecord(
+                lsn, prev_lsn, txn_id, undo_next_lsn, index_id, index_page_id, key, row_ptr);
             return true;
         }
 

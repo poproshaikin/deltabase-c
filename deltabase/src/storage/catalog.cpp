@@ -375,6 +375,36 @@ namespace storage
         return it == sequences_.end() ? nullptr : &it->second.value;
     }
 
+    types::MetaSequence*
+    CatalogCache::get_sequence(const std::string& name, const types::UUID& schema_id)
+    {
+        std::lock_guard lock(mutex_);
+        return get_sequence_impl(name, schema_id);
+    }
+
+    types::MetaSequence*
+    CatalogCache::get_sequence_impl(const std::string& name, const types::UUID& schema_id)
+    {
+        for (auto& [_, sequence] : sequences_)
+            if (sequence.value.name == name && sequence.value.schema_id == schema_id)
+                return &sequence.value;
+
+        return nullptr;
+    }
+
+    bool
+    CatalogCache::exists_sequence(const std::string& name, const types::UUID& schema_id)
+    {
+        std::lock_guard lock(mutex_);
+        return exists_sequence_impl(name, schema_id);
+    }
+
+    bool
+    CatalogCache::exists_sequence_impl(const std::string& name, const types::UUID& schema_id)
+    {
+        return get_sequence_impl(name, schema_id) != nullptr;
+    }
+
     bool
     CatalogCache::exists_schema(const std::string& name)
     {

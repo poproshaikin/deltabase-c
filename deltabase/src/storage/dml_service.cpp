@@ -99,6 +99,38 @@ namespace storage
         return touched_indexes;
     }
 
+    std::vector<IndexId>
+    DMLService::delete_row_from_indexes(
+        const MetaTable& mt,
+        const DataRow& row,
+        const DataPageId& page_id,
+        txn::Transaction& txn)
+    {
+        std::vector<IndexId> touched_indexes;
+        touched_indexes.reserve(mt.indexes.size());
+
+        for (auto& mi : mt.indexes)
+        {
+            const auto col_idx = mt.get_column_idx(mi.column_id);
+            if (col_idx < 0)
+                throw std::runtime_error("Index column not found in table schema");
+
+            const auto& key = row.tokens[static_cast<size_t>(col_idx)];
+            if (key.type == DataType::_NULL)
+                continue;
+
+            const RowPtr row_ptr{page_id, row.id};
+
+            BPIndexPager pager(buffer_pool_, mt.id, mi.id);
+            IndexBPlusTree tree(pager);
+
+            if (tree.remove(key, row_ptr, txn))
+                touched_indexes.push_back(mi.id);
+        }
+
+        return touched_indexes;
+    }
+
     void
     DMLService::insert_row(
         MetaTable& mt,
@@ -185,6 +217,13 @@ namespace storage
         if (!deleted.has_value())
             return;
 
+        if (!mt.indexes.empty())
+        {
+            auto touched = delete_row_from_indexes(mt, old_row, page_id, txn);
+            for (const auto& index_id : touched)
+                buffer_pool_.set_if_lsn(index_id, deleted.value());
+        }
+
         DataPage *dest = nullptr;
         std::optional<LSN> inserted;
         while (!inserted.has_value())
@@ -241,7 +280,7 @@ namespace storage
             ids.insert(row.id);
 
         // Phase 1: read-only
-        std::vector<std::pair<DataPageId, RowId>> candidates;
+        std::vector<std::pair<DataPageId, DataRow>> candidates;
         for (const auto& page_id : buffer_pool_.get_table_page_ids(mt.id))
         {
             auto* page = buffer_pool_.get_dp(page_id);
@@ -250,12 +289,23 @@ namespace storage
 
             for (const auto& row : page->rows)
                 if (ids.contains(row.id) && !has_flag(row.flags, DataRowFlags::OBSOLETE))
-                    candidates.emplace_back(page_id, row.id);
+                    candidates.emplace_back(page_id, row);
         }
 
         // Phase 2
-        for (const auto& [page_id, row_id] : candidates)
-            buffer_pool_.delete_row_locked(page_id, row_id, mt, txn);
+        for (const auto& [page_id, row] : candidates)
+        {
+            auto deleted = buffer_pool_.delete_row_locked(page_id, row.id, mt, txn);
+            if (!deleted.has_value())
+                continue;
+
+            if (!mt.indexes.empty())
+            {
+                auto touched = delete_row_from_indexes(mt, row, page_id, txn);
+                for (const auto& index_id : touched)
+                    buffer_pool_.set_if_lsn(index_id, deleted.value());
+            }
+        }
     }
 
 

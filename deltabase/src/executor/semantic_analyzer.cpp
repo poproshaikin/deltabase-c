@@ -63,6 +63,12 @@ namespace exq
         case AstNodeType::DROP_SCHEMA:
             return analyze_drop_schema(std::get<DropSchemaStmt>(node.value));
 
+        case AstNodeType::CREATE_SEQUENCE:
+            return analyze_create_sequence(std::get<CreateSequenceStmt>(node.value));
+
+        case AstNodeType::DROP_SEQUENCE:
+            return analyze_drop_sequence(std::get<DropSequenceStmt>(node.value));
+
         default:
             throw std::runtime_error(
                 "SemanticAnalyzer::analyze: Unsupported AST node type for semantic analysis"
@@ -623,6 +629,39 @@ namespace exq
             return AnalysisResult(EngineException(
                 "Schema '" + stmt.name.value + "' already exists",
                 EngineException::Code::SCHEMA_EXISTS));
+
+        return AnalysisResult(true);
+    }
+
+    AnalysisResult
+    SemanticAnalyzer::analyze_create_sequence(const CreateSequenceStmt& stmt) const
+    {
+        if (ssp_.ddl().exists_sequence(stmt.name))
+            return AnalysisResult(EngineException(
+                "Sequence '" + stmt.name.table_name.value + "' already exists",
+                EngineException::Code::SEQUENCE_EXISTS));
+
+        return AnalysisResult(true);
+    }
+
+    AnalysisResult
+    SemanticAnalyzer::analyze_drop_sequence(const DropSequenceStmt& stmt) const
+    {
+        const auto* sequence = ssp_.ddl().get_sequence(stmt.name);
+        if (!sequence)
+            return AnalysisResult(EngineException(
+                "Sequence '" + stmt.name.table_name.value + "' doesn't exist",
+                EngineException::Code::SEQUENCE_NOT_EXISTS));
+
+        for (const auto* table : ssp_.ddl().get_all_tables())
+            for (const auto& column : table->columns)
+                if (const auto* ai = column.get_constraint<MetaAutoIncrementConstraint>())
+                    if (ai->sequence_id == sequence->id)
+                        return AnalysisResult(EngineException(
+                            "Sequence '" + stmt.name.table_name.value +
+                            "' is still used by column '" + column.name + "' of table '" +
+                            table->name + "'",
+                            EngineException::Code::SEQUENCE_IN_USE));
 
         return AnalysisResult(true);
     }

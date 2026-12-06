@@ -150,6 +150,19 @@ namespace txn
         return r.prev_lsn;
     }
 
+    template <typename R, typename CLR>
+    types::LSN
+    Transaction::undo_index_record(const R& r, CLR clr)
+    {
+        if (auto* file = mgr_->buffer_pool().dirty_if(r.index_id))
+        {
+            advance_lsn(mgr_->wal_manager().append_log(clr));
+            mgr_->recovery_manager().undo_record(r, *file, last_lsn_);
+        }
+
+        return r.prev_lsn;
+    }
+
     types::LSN
     Transaction::undo_one(const types::BeginTxnRecord&)
     {
@@ -234,9 +247,24 @@ namespace txn
     }
 
     types::LSN
+    Transaction::undo_one(const types::DeleteIndexEntryRecord& r)
+    {
+        return undo_index_record(
+            r,
+            types::CLRDeleteIndexEntryRecord(
+                0, last_lsn_, id_, r.prev_lsn, r.index_id, r.index_page_id, r.key, r.row_ptr));
+    }
+
+    types::LSN
     Transaction::undo_one(const types::CreateSequenceRecord& r)
     {
         return undo_catalog_record(r, types::CLRCreateSequenceRecord(0, last_lsn_, id_, r.prev_lsn, r.after));
+    }
+
+    types::LSN
+    Transaction::undo_one(const types::DropSequenceRecord& r)
+    {
+        return undo_catalog_record(r, types::CLRDropSequenceRecord(0, last_lsn_, id_, r.prev_lsn, r.before));
     }
 
     types::LSN

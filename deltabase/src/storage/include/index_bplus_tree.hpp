@@ -53,6 +53,9 @@ namespace storage
 
         void
         insert(const types::DataToken& key, const types::RowPtr& row_ptr, txn::Transaction& txn);
+
+        bool
+        remove(const types::DataToken& key, const types::RowPtr& row_ptr, txn::Transaction& txn);
     };
 }
 

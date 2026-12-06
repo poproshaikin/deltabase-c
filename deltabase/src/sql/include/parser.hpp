@@ -77,6 +77,12 @@ namespace sql
         types::DropSchemaStmt
         parse_drop_schema();
 
+        types::CreateSequenceStmt
+        parse_create_sequence();
+
+        types::DropSequenceStmt
+        parse_drop_sequence();
+
         std::unique_ptr<types::AstNode>
         parse_binary_tree(int min_priority);
 

@@ -67,6 +67,10 @@ namespace txn
         types::LSN
         undo_catalog_record(const R& record, CLR clr);
 
+        template <typename R, typename CLR>
+        types::LSN
+        undo_index_record(const R& record, CLR clr);
+
         types::LSN
         undo_one(const types::BeginTxnRecord& record);
         types::LSN
@@ -92,7 +96,11 @@ namespace txn
         types::LSN
         undo_one(const types::DropIndexRecord& record);
         types::LSN
+        undo_one(const types::DeleteIndexEntryRecord& record);
+        types::LSN
         undo_one(const types::CreateSequenceRecord& record);
+        types::LSN
+        undo_one(const types::DropSequenceRecord& record);
         types::LSN
         undo_one(const types::UpdateSequenceRecord& record);
 

@@ -30,6 +30,32 @@ namespace storage
         return std::nullopt;
     }
 
+    bool
+    IndexBPlusTree::remove(
+        const types::DataToken& key,
+        const types::RowPtr& row_ptr,
+        txn::Transaction& txn)
+    {
+        auto* leaf_page = find_leaf(key, nullptr);
+        auto& leaf = std::get<types::LeafIndexNode>(leaf_page->data);
+
+        for (size_t i = 0; i < leaf.keys.size(); ++i)
+        {
+            if (compare_token(leaf.keys[i], key) != 0 || leaf.rows[i] != row_ptr)
+                continue;
+
+            leaf.keys.erase(leaf.keys.begin() + static_cast<long>(i));
+            leaf.rows.erase(leaf.rows.begin() + static_cast<long>(i));
+
+            txn.append_log(types::DeleteIndexEntryRecord(
+                pager_.index_id(), leaf_page->id, key, row_ptr));
+            pager_.mark_dirty();
+            return true;
+        }
+
+        return false;
+    }
+
     void
     IndexBPlusTree::insert(
         const types::DataToken& key,

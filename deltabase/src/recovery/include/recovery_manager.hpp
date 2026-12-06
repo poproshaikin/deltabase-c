@@ -47,6 +47,10 @@ namespace recovery
         redo(const types::WriteIndexPageRecord& record, types::IndexFile& file);
         void
         redo(const types::SetIndexRootRecord& record, types::IndexFile& file);
+        void
+        redo(const types::DeleteIndexEntryRecord& record, types::IndexFile& file);
+        void
+        redo(const types::CLRDeleteIndexEntryRecord& record, types::IndexFile& file);
 
         void
         redo(const types::CreateSchemaRecord& record);
@@ -125,6 +129,8 @@ namespace recovery
         make_clr(const types::CreateIndexRecord& record) const;
         types::WALRecord
         make_clr(const types::DropIndexRecord& record) const;
+        types::WALRecord
+        make_clr(const types::DeleteIndexEntryRecord& record) const;
         types::WALRecord
         make_clr(const types::CreateSequenceRecord& record) const;
         types::WALRecord
@@ -210,6 +216,9 @@ namespace recovery
         undo_record(const types::UpdateSequenceRecord& record, storage::CatalogCache& catalog, types::LSN last_lsn);
         void
         undo_record(const types::DropSequenceRecord& record, storage::CatalogCache& catalog, types::LSN last_lsn);
+
+        void
+        undo_record(const types::DeleteIndexEntryRecord& record, types::IndexFile& file, types::LSN last_lsn);
     };
 } // namespace recovery
 

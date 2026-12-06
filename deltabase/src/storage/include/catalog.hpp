@@ -83,8 +83,13 @@ namespace storage
 
         types::MetaSequence*
         get_sequence(const types::UUID& id);
+        types::MetaSequence*
+        get_sequence(const std::string& name, const types::UUID& schema_id);
         void
         delete_sequence(const types::UUID& sequence_id);
+
+        bool
+        exists_sequence(const std::string& name, const types::UUID& schema_id);
 
         bool
         exists_schema(const std::string& name);
@@ -150,8 +155,13 @@ namespace storage
 
         types::MetaSequence*
         get_sequence_impl(const types::UUID& id);
+        types::MetaSequence*
+        get_sequence_impl(const std::string& name, const types::UUID& schema_id);
         void
         delete_sequence_impl(const types::UUID& sequence_id);
+
+        bool
+        exists_sequence_impl(const std::string& name, const types::UUID& schema_id);
 
         bool
         exists_schema_impl(const std::string& name);

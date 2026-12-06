@@ -104,6 +104,24 @@ namespace storage
             txn::Transaction& txn);
 
         void
+        drop_sequence(
+            const std::string& sequence_name,
+            const std::string& schema_name,
+            txn::Transaction& txn);
+
+        bool
+        exists_sequence(const std::string& sequence_name, const std::string& schema_name);
+
+        bool
+        exists_sequence(const types::TableIdentifier& identifier);
+
+        types::MetaSequence*
+        get_sequence(const std::string& sequence_name, const std::string& schema_name);
+
+        types::MetaSequence*
+        get_sequence(const types::TableIdentifier& identifier);
+
+        void
         create_index(
             const std::string& index_name,
             const std::string& table_name,

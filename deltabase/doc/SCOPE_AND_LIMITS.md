@@ -125,7 +125,7 @@ the code but not yet exercised by a probe or a test.
 | LIM-075 | Guaranteed | FOREIGN_KEY_VIOLATION | A foreign key is enforced on insert: a value absent from the parent table is refused. Confirmed by probe |
 | LIM-076 | Guaranteed | — | `ON DELETE CASCADE` removes the referencing rows. Confirmed by probe |
 | LIM-077 | Guaranteed | INVALID_AUTOINCREMENT_TYPE | `AUTOINCREMENT` requires `INTEGER` and is backed by a persisted sequence file |
-| LIM-078 | Rejected | SYNTAX_ERROR | Sequences have no SQL surface: no `CREATE SEQUENCE`, `NEXTVAL`, `ALTER SEQUENCE`. They exist only as the mechanism behind `AUTOINCREMENT` |
+| LIM-078 | Guaranteed | SEQUENCE_NOT_EXISTS, SEQUENCE_EXISTS, SEQUENCE_IN_USE | `CREATE SEQUENCE`/`DROP SEQUENCE` are supported, schema-qualified like a table. `DROP SEQUENCE` refuses a sequence still backing an `AUTOINCREMENT` column. There is still no `NEXTVAL`, `ALTER SEQUENCE`, or any way to read/advance a standalone sequence from SQL -- a sequence not attached to a column is inert |
 | LIM-079 | Bounded | — | A sequence value is a 32-bit int, consistent with LIM-040 |
 
 ## Indexes
@@ -135,7 +135,7 @@ the code but not yet exercised by a probe or a test.
 | LIM-080 | Guaranteed | — | `CREATE INDEX` / `DROP INDEX` build and drop a B+ tree over one column, with 64 keys per leaf and per internal node |
 | LIM-081 | **Undefined** | — | The equality fast path in `DQLService::index_scan` requires the left node to be `COLUMN_IDENTIFIER`, but a `WHERE` expression always carries `IDENTIFIER` (only `UPDATE ... SET` is rewritten, in `semantic_analyzer.cpp:713`). The fast path is therefore dead code and **every** index scan walks the whole leaf chain |
 | LIM-082 | **Undefined** | — | `IndexBPlusTree::find` returns at most **one** `RowPtr`, so an index can never report more than one matching row. Today the cost model assigns selectivity 1.0 to a non-unique index, which makes it unreachable for equality; if that constant changed, equality through a non-unique index would silently drop rows |
-| LIM-083 | **Undefined** | — | The B+ tree has `insert` and `find` but **no delete**. Index entries are never removed, so the tree grows monotonically and a lookup relies on the `OBSOLETE` row flag to filter dead rows out after the fact. Confirmed by `index_dump`: after deleting and re-inserting the same primary key, the unique index holds two entries for that key |
+| LIM-083 | Bounded | — | The B+ tree supports `remove` (`DELETE` and the old value of an `UPDATE` on an indexed column both call it), matching the entry by key **and** `RowPtr` so a non-unique index removes the right one among duplicates. It is lazy: no borrowing from a sibling, no merging leaves or internal nodes, no root collapse -- a leaf only ever shrinks, so the tree never gets smaller once grown. Confirmed: a leaf keeps the correct single survivor after deleting one of two rows sharing a key, and after an `UPDATE` of an indexed column |
 | LIM-084 | **Undefined** | — | The leaf-chain walk in `DQLService::index_scan` keeps a page pointer across `pager.get_page()` calls, which is the same pointer-lifetime hazard as LIM-098 |
 | LIM-085 | Rejected | UNSUPPORTED_STATEMENT | No multi-column, partial, expression, covering, descending or hash indexes; no index-only scans |
 | LIM-086 | Bounded | — | An index page is 4 KiB (`MAX_IP_SIZE`) |
@@ -179,6 +179,9 @@ the code but not yet exercised by a probe or a test.
 | LIM-107 | **Undefined** | — | A pointer returned by the buffer pool stays valid only until the next page load; the invariant is not enforced because pages are not pinned. The id-based `get_table_page_ids` API makes the correct usage possible but nothing prevents the wrong one |
 | LIM-108 | Bounded | — | The page cache holds 10 000 pages by default (`page_cache_size`), evicted LRU |
 | LIM-176 | **Undefined** | — | `DROP TABLE` and `DROP SCHEMA` never delete the table's/schema's files from disk on a live run -- only `catalog_.delete_*` (in-memory) runs, plus the WAL record. The physical directory (`io_.delete_mt`/`delete_ms`) is only removed if the process later crashes and recovery replays that `DELETE_TABLE`/`DELETE_SCHEMA` record. Confirmed: dropping a table on a running process leaves its data directory on disk permanently |
+| LIM-177 | Guaranteed | — | `Transaction::undo_one` now has an overload for `DropSequenceRecord`, mirroring its sibling `DropIndexRecord`: a rollback appends a `CLR_DROP_SEQUENCE` and restores the sequence in the catalog. Confirmed: dropping a sequence inside an explicit transaction, then rolling back, lets the same sequence be dropped again (`SEQUENCE_NOT_EXISTS` would fire otherwise), and `wal_dump` shows the `CLR_DROP_SEQUENCE` record right after the rollback |
+| LIM-178 | Guaranteed | — | Deleting from the index is undo-safe in both senses: an active transaction's rollback restores the removed entry (`Transaction::undo_one` + `CLR_DELETE_INDEX_ENTRY`), and so does crash recovery's undo of a loser transaction, which is a dedicated exception carved out of the otherwise "redo-only" treatment the rest of `WALIndexRecord` gets. Confirmed: `wal_dump` shows a `CLR_DELETE_INDEX_ENTRY` written for a `DELETE` rolled back inside an explicit transaction, and the entry is back in the leaf afterward |
+| LIM-179 | **Undefined** | — | `WriteIndexPageRecord` and `SetIndexRootRecord` -- the records behind every `insert`, leaf split and root creation -- are still never undone, online or during crash recovery; both paths treat the whole of `WALIndexRecord` as "redo-only" except for the one case (`DeleteIndexEntryRecord`) carved out for LIM-178. A rolled-back `INSERT` therefore still leaves its index-side structural changes (new pages, a new root) in place, same as before -- confirmed live: a leaf split inside a transaction survives that transaction's rollback. Harmless today for the reason given at LIM-083 (stale entries are filtered by the `OBSOLETE` flag, and `UNIQUE` is checked by a table scan, not through the index, LIM-074) but not a decision, just an unclosed gap |
 | LIM-109 | **Undefined** | — | `DELETE` only sets an `OBSOLETE` flag. Space is never reclaimed, dead rows stay on the page forever and there is no compaction, so a table that is rewritten repeatedly grows without bound |
 | LIM-110 | **Undefined** | — | Data pages and index pages carry **no checksum**. CRC32 protects only the control file and WAL records, so a torn or corrupted page is read back as valid data |
 | LIM-111 | Guaranteed | — | Each table keeps its data pages as individual UUID-named files under `data/<db>/<schema>/tables/<table>/data/` |
@@ -305,7 +308,7 @@ individual rows, because each group has one kind of fix.
 3. **Broken mechanisms** -- LIM-081. Not a missing feature: code that exists
    and does the wrong thing. The equality fast path never runs, so every index
    scan walks the whole leaf chain.
-4. **Structural gaps** -- LIM-082, LIM-083, LIM-087, LIM-094, LIM-095, LIM-101,
+4. **Structural gaps** -- LIM-082, LIM-087, LIM-094, LIM-095, LIM-101,
    LIM-103, LIM-109, LIM-110, LIM-135, LIM-143, LIM-152, LIM-157, LIM-176. A mechanism is
    missing rather than broken: index delete, an index cursor, statistics,
    spilling, space reclamation, WAL cache trimming, page checksums,

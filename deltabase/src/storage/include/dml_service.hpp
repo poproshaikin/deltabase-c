@@ -24,6 +24,10 @@ namespace storage
         insert_row_into_indexes(
             const types::MetaTable& mt, const types::DataRow& row, const types::DataPageId& page_id, txn::Transaction& txn);
 
+        std::vector<types::IndexId>
+        delete_row_from_indexes(
+            const types::MetaTable& mt, const types::DataRow& row, const types::DataPageId& page_id, txn::Transaction& txn);
+
         bool
         is_row_obsolete(const types::RowPtr& row_ptr) const;
 

@@ -58,6 +58,12 @@ namespace exq
         types::QueryPlan
         plan(const types::DropSchemaStmt& stmt) const;
 
+        types::QueryPlan
+        plan(const types::CreateSequenceStmt& stmt) const;
+
+        types::QueryPlan
+        plan(const types::DropSequenceStmt& stmt) const;
+
     public:
         explicit
         StdPlanner(const types::Config& db_config, storage::StorageServiceProvider& ssp);

@@ -53,6 +53,12 @@ namespace wal
         serialize(const types::SetIndexRootRecord& record) const;
 
         misc::MemoryStream
+        serialize(const types::DeleteIndexEntryRecord& record) const;
+
+        misc::MemoryStream
+        serialize(const types::CLRDeleteIndexEntryRecord& record) const;
+
+        misc::MemoryStream
         serialize(const types::CLRCreateSchemaRecord& record) const;
 
         misc::MemoryStream

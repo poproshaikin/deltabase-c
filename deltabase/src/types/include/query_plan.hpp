@@ -40,7 +40,9 @@ namespace types
             VIRTUAL_TABLE,
             AGGREGATE,
             CREATE_SCHEMA,
-            DROP_SCHEMA
+            DROP_SCHEMA,
+            CREATE_SEQUENCE,
+            DROP_SEQUENCE
         };
 
         virtual constexpr Type
@@ -68,6 +70,8 @@ namespace types
             DROP_TABLE,
             CREATE_SCHEMA,
             DROP_SCHEMA,
+            CREATE_SEQUENCE,
+            DROP_SEQUENCE,
         };
 
         Type type = Type::UNDEFINED;
@@ -519,6 +523,42 @@ namespace types
         type() const override
         {
             return Type::DROP_SCHEMA;
+        }
+    };
+
+    struct CreateSequencePlanNode final : LeafPlanNode
+    {
+        std::string sequence_name;
+        std::string schema_name;
+
+        explicit
+        CreateSequencePlanNode(const std::string& sequence_name, const std::string& schema_name)
+            : sequence_name(sequence_name), schema_name(schema_name)
+        {
+        }
+
+        constexpr Type
+        type() const override
+        {
+            return Type::CREATE_SEQUENCE;
+        }
+    };
+
+    struct DropSequencePlanNode final : LeafPlanNode
+    {
+        std::string sequence_name;
+        std::string schema_name;
+
+        explicit
+        DropSequencePlanNode(const std::string& sequence_name, const std::string& schema_name)
+            : sequence_name(sequence_name), schema_name(schema_name)
+        {
+        }
+
+        constexpr Type
+        type() const override
+        {
+            return Type::DROP_SEQUENCE;
         }
     };
 } // namespace types

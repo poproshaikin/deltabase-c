@@ -44,6 +44,7 @@ namespace sql
             {"primary", SqlKeyword::PRIMARY},
             {"real", SqlKeyword::REAL},
             {"schema", SqlKeyword::SCHEMA},
+            {"sequence", SqlKeyword::SEQUENCE},
             {"select", SqlKeyword::SELECT},
             {"set", SqlKeyword::SET},
             {"text", SqlKeyword::TEXT},

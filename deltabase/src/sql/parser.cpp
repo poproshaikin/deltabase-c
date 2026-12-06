@@ -114,6 +114,9 @@ namespace sql
             else if (match(SqlKeyword::SCHEMA))
                 parsed = AstNode(AstNodeType::CREATE_SCHEMA, parse_create_schema());
 
+            else if (match(SqlKeyword::SEQUENCE))
+                parsed = AstNode(AstNodeType::CREATE_SEQUENCE, parse_create_sequence());
+
             else if (match(SqlKeyword::INDEX) || match(SqlKeyword::UNIQUE))
                 parsed = AstNode(AstNodeType::CREATE_INDEX, parse_create_index());
 
@@ -134,6 +137,9 @@ namespace sql
 
             else if (match(SqlKeyword::SCHEMA))
                 parsed = AstNode(AstNodeType::DROP_SCHEMA, parse_drop_schema());
+
+            else if (match(SqlKeyword::SEQUENCE))
+                parsed = AstNode(AstNodeType::DROP_SEQUENCE, parse_drop_sequence());
 
             else
                 throw EngineException("Unsupported statement",
@@ -1009,6 +1015,30 @@ namespace sql
         advance_or_throw("Expected schema identifier");
 
         stmt.name = *current();
+        return stmt;
+    }
+
+    CreateSequenceStmt
+    SqlParser::parse_create_sequence()
+    {
+        CreateSequenceStmt stmt;
+
+        match_or_throw(SqlKeyword::SEQUENCE);
+        advance_or_throw("Expected sequence identifier");
+        stmt.name = parse_table_identifier();
+
+        return stmt;
+    }
+
+    DropSequenceStmt
+    SqlParser::parse_drop_sequence()
+    {
+        DropSequenceStmt stmt;
+
+        match_or_throw(SqlKeyword::SEQUENCE);
+        advance_or_throw("Expected sequence identifier");
+        stmt.name = parse_table_identifier();
+
         return stmt;
     }
 
